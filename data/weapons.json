@@ -1,4 +1,5 @@
 {
+  "criticalMultiplier": 1.5,
   "weapons": {
     "iron_longsword": {
       "id": "iron_longsword",
@@ -13,6 +14,17 @@
         "range": 2.3,
         "radius": 0.85,
         "knockback": 2.5
+      },
+      "light2": {
+        "startupTicks": 8,
+        "activeTicks": 6,
+        "recoveryTicks": 16,
+        "staminaCost": 16,
+        "damage": 25,
+        "staminaGuardDamage": 26,
+        "range": 2.35,
+        "radius": 0.9,
+        "knockback": 3.0
       },
       "heavy": {
         "startupTicks": 20,

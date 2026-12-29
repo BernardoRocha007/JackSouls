@@ -2,6 +2,8 @@ use nalgebra::{Isometry3, Point3, Vector3};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::prelude::*;
 
+use crate::data::{game_data, ArenaSpec};
+
 pub struct ArenaPhysics {
     pub collider_set: ColliderSet,
     pub rigid_body_set: RigidBodySet,
@@ -11,54 +13,76 @@ pub struct ArenaPhysics {
 
 impl ArenaPhysics {
     /// Constrói o mundo de colisão determinístico para a arena "Ruínas da Fenda"
-    /// (pátio plano, plataformas elevadas, rampas íngremes/suaves e pilares).
+    /// diretamente a partir de `data/arenas.json`.
     pub fn new_ruinas_da_fenda() -> Self {
+        Self::from_spec(&game_data().arena)
+    }
+
+    pub fn from_spec(spec: &ArenaSpec) -> Self {
         let mut collider_set = ColliderSet::new();
         let rigid_body_set = RigidBodySet::new();
 
         // Plataformas (cuboides estáticos pareados com data/arenas.json)
-        let platforms: [([f32; 3], [f32; 3]); 6] = [
-            ([0.0, -0.5, 0.0], [29.0, 0.5, 29.0]),     // Pátio central
-            ([0.0, 1.7, -18.5], [9.0, 1.7, 4.5]),      // Santuário Norte (y=3.4)
-            ([0.0, 1.1, 18.5], [8.0, 1.1, 4.0]),       // Terraço Sul (y=2.2)
-            ([18.5, 1.25, 0.0], [4.0, 1.25, 7.0]),     // Mirante Leste (y=2.5)
-            ([-18.5, 0.85, 0.0], [4.0, 0.85, 7.0]),    // Ruína Oeste (y=1.7)
-            ([0.0, 0.22, 0.0], [4.25, 0.22, 4.25]),    // Estágio Central (degrau)
-        ];
-        for (pos, half) in platforms {
-            let col = ColliderBuilder::cuboid(half[0], half[1], half[2])
-                .translation(vector![pos[0], pos[1], pos[2]])
+        for p in &spec.platforms {
+            let col = ColliderBuilder::cuboid(p.size[0] * 0.5, p.size[1] * 0.5, p.size[2] * 0.5)
+                .translation(vector![p.pos[0], p.pos[1], p.pos[2]])
                 .build();
             collider_set.insert(col);
         }
 
         // Rampas (TriMesh/cunhas suaves — inclusive onde o visual tem degraus)
-        let ramps: [([f32; 3], [f32; 3], f32); 5] = [
-            ([-5.5, 0.0, -9.5], [-5.5, 3.4, -14.2], 4.2),
-            ([5.5, 0.0, -9.5], [5.5, 3.4, -14.2], 4.2),
-            ([0.0, 0.0, 10.2], [0.0, 2.2, 14.5], 5.4),
-            ([9.8, 0.0, 0.0], [14.5, 2.5, 0.0], 4.6),
-            ([-10.0, 0.0, 0.0], [-14.5, 1.7, 0.0], 4.8),
-        ];
-        for (start, end, width) in ramps {
-            if let Some(ramp_col) = build_ramp_trimesh(start, end, width) {
+        for r in &spec.ramps {
+            if let Some(ramp_col) = build_ramp_trimesh(r.start, r.end, r.width) {
                 collider_set.insert(ramp_col);
             }
         }
 
         // Pilares cilíndricos
-        let pillars: [([f32; 3], f32, f32); 6] = [
-            ([-8.5, 0.0, -8.5], 1.1, 6.4),
-            ([8.5, 0.0, -8.5], 1.1, 5.1),
-            ([-8.5, 0.0, 8.5], 1.1, 4.2),
-            ([8.5, 0.0, 8.5], 1.1, 6.8),
-            ([-7.2, 3.4, -18.5], 0.9, 4.6),
-            ([7.2, 3.4, -18.5], 0.9, 3.8),
-        ];
-        for (base, radius, height) in pillars {
-            let col = ColliderBuilder::cylinder(height * 0.5, radius)
-                .translation(vector![base[0], base[1] + height * 0.5, base[2]])
+        for pil in &spec.pillars {
+            let col = ColliderBuilder::cylinder(pil.height * 0.5, pil.radius)
+                .translation(vector![
+                    pil.pos[0],
+                    pil.pos[1] + pil.height * 0.5,
+                    pil.pos[2]
+                ])
                 .build();
+            collider_set.insert(col);
+        }
+
+        // Muretas baixas de cobertura tática
+        for w in &spec.low_walls {
+            let iso = Isometry3::new(
+                vector![w.pos[0], w.pos[1], w.pos[2]],
+                vector![0.0, w.yaw, 0.0],
+            );
+            let col = ColliderBuilder::cuboid(w.size[0] * 0.5, w.size[1] * 0.5, w.size[2] * 0.5)
+                .position(iso)
+                .build();
+            collider_set.insert(col);
+        }
+
+        // Muralha perimetral (impede fuga da arena)
+        let wall_count = spec.wall_segments.max(8);
+        let seg_half_width =
+            (std::f32::consts::PI / wall_count as f32).tan() * spec.wall_radius + 0.5;
+        let wall_half_h = spec.wall_base_height.max(4.0);
+        for i in 0..wall_count {
+            let angle = (i as f32 / wall_count as f32) * std::f32::consts::TAU;
+            let iso = Isometry3::new(
+                vector![
+                    angle.sin() * spec.wall_radius,
+                    wall_half_h,
+                    angle.cos() * spec.wall_radius
+                ],
+                vector![0.0, angle, 0.0],
+            );
+            let col = ColliderBuilder::cuboid(
+                seg_half_width,
+                wall_half_h,
+                spec.wall_thickness * 0.5,
+            )
+            .position(iso)
+            .build();
             collider_set.insert(col);
         }
 
@@ -142,5 +166,74 @@ fn build_ramp_trimesh(start: [f32; 3], end: [f32; 3], width: f32) -> Option<Coll
         [2, 4, 5],
         [2, 5, 3], // Parede traseira
     ];
-    Some(ColliderBuilder::trimesh(vertices, indices).ok()?.build())
+    Some(ColliderBuilder::trimesh(vertices, indices).build())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::FIXED_DT;
+
+    #[test]
+    fn climbs_north_steep_ramp_to_sanctuary_top() {
+        let phys = ArenaPhysics::new_ruinas_da_fenda();
+        let (mut x, mut y, mut z) = (-5.5_f32, 0.0_f32, -9.0_f32);
+        let mut grounded = true;
+        for _ in 0..180 {
+            let dy = if grounded {
+                -1.5 * FIXED_DT
+            } else {
+                -10.0 * FIXED_DT
+            };
+            (x, y, z, grounded) =
+                phys.move_fighter(x, y, z, 0.0, dy, -5.4 * FIXED_DT, FIXED_DT);
+        }
+        assert!(
+            y > 3.3,
+            "expected fighter at sanctuary elevation 3.4, got y={y}"
+        );
+        assert!(grounded);
+    }
+
+    #[test]
+    fn stepping_off_north_ledge_triggers_freefall_then_lands() {
+        let phys = ArenaPhysics::new_ruinas_da_fenda();
+        let (x, mut y, mut z) = (0.0_f32, 3.4_f32, -14.2_f32);
+        let mut grounded;
+        let mut saw_airborne = false;
+        let mut vy = 0.0_f32;
+        for _ in 0..120 {
+            let (_, ny, nz, g) =
+                phys.move_fighter(x, y, z, 0.0, vy * FIXED_DT, 4.0 * FIXED_DT, FIXED_DT);
+            if !g {
+                saw_airborne = true;
+                vy = (vy - 22.0 * FIXED_DT).max(-28.0);
+            } else {
+                vy = -1.5;
+            }
+            y = ny;
+            z = nz;
+            grounded = g;
+            if saw_airborne && grounded && y < 0.5 {
+                break;
+            }
+        }
+        assert!(
+            saw_airborne,
+            "fighter must become airborne when dropping off ledge"
+        );
+        assert!(y < 0.5, "fighter must land on central courtyard, got y={y}");
+    }
+
+    #[test]
+    fn perimeter_wall_blocks_escaping_arena() {
+        let phys = ArenaPhysics::new_ruinas_da_fenda();
+        let (mut x, mut y, mut z) = (24.0_f32, 0.0_f32, 0.0_f32);
+        for _ in 0..120 {
+            (x, y, z, _) =
+                phys.move_fighter(x, y, z, 8.0 * FIXED_DT, -1.5 * FIXED_DT, 0.0, FIXED_DT);
+        }
+        let dist = (x * x + z * z).sqrt();
+        assert!(dist < 27.5, "fighter escaped perimeter wall: dist={dist}");
+    }
 }

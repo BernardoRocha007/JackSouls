@@ -8,20 +8,35 @@
   <body>
     <div id="viewport"></div>
     <div id="hud">
-      <div class="bars">
-        <div class="bar-row">
-          <span class="label">HP</span>
-          <div class="track"><div id="hp-fill" class="fill hp"></div></div>
+      <div class="top-row">
+        <div class="bars">
+          <div class="bar-row">
+            <span class="label">HP</span>
+            <div class="track"><div id="hp-fill" class="fill hp"></div></div>
+          </div>
+          <div class="bar-row">
+            <span class="label">ST</span>
+            <div class="track"><div id="st-fill" class="fill st"></div></div>
+          </div>
+          <div id="state-badge" class="badge">IDLE</div>
         </div>
-        <div class="bar-row">
-          <span class="label">ST</span>
-          <div class="track"><div id="st-fill" class="fill st"></div></div>
+
+        <div class="top-right">
+          <div class="mode-selector">
+            <button data-mode="0" class="mode-btn active">1v1 Duelo</button>
+            <button data-mode="1" class="mode-btn">2v2 Equipes</button>
+            <button data-mode="2" class="mode-btn">FFA Arena</button>
+          </div>
+          <div id="net-badge" class="badge net">CONECTANDO...</div>
+          <div id="perf-badge" class="badge perf">-- FPS · 1 lutador</div>
         </div>
-        <div id="state-badge" class="badge">IDLE</div>
       </div>
+
+      <div id="event-banner" class="event-banner" aria-live="polite"></div>
+
       <div class="controls-hint">
-        <strong>WASD</strong> Mover · <strong>Space</strong> Roll · <strong>Clique Esq</strong> Ataque Fraco ·
-        <strong>E / Shift+Esq</strong> Ataque Pesado · <strong>Clique Dir</strong> Bloqueio ·
+        <strong>WASD</strong> Mover · <strong>Space</strong> Roll · <strong>Clique Esq</strong> Fraco (Combo 2x) ·
+        <strong>E / Shift+Esq</strong> Pesado · <strong>Clique Dir</strong> Bloqueio ·
         <strong>Q</strong> Parry · <strong>Tab</strong> Lock-On
       </div>
     </div>

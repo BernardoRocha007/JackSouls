@@ -10,3 +10,5 @@ crate-type = ["cdylib", "rlib"]
 jacksouls-core-sim = { path = "../core-sim" }
 wasm-bindgen = "0.2"
 postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true

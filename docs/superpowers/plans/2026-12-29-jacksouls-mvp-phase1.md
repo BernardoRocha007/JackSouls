@@ -16,18 +16,29 @@
 
 ## Execution Progress Tracker (Resume Point)
 
-- **Last Completed Task:** None (Task 1 in progress)
-- **Next Action:** Finish Task 1 (install Rust/wasm-pack, `pnpm install`, `cargo test -p jacksouls-core-sim`, initial push)
+- **Last Completed Task:** Task 9 — MVP Fase 1 **CONCLUÍDA** (100% verde)
+- **Next Action:** Ao retomar ou trocar de PC: clonar o repo, rodar `pnpm install`, `pnpm --filter @jacksouls/web build:wasm`, e iniciar **Fase 2** (armas/armaduras modulares, tela de build, WebTransport/QUIC e áudio/SFX).
+- **Verified Evidence (2026-12-29):**
+  - `cargo test --workspace --release`: **21/21 passed** (`core-sim`: 16/16 em `0.16s`; `server` unit + benchmark 8 lutadores `< 2ms`: 3/3 em `0.11s`; `server` E2E 2 clientes WebSocket + `/health`: 1/1 em `0.08s`; `wasm-client` reconcile: 1/1 em `0.00s`).
+  - `pnpm --filter @jacksouls/web build:wasm`: `jacksouls_wasm_client_bg.wasm` gerado com **`604 KB`** (`wasm-opt` ativo).
+  - `pnpm --filter @jacksouls/web test`: **4/4 passed** (`RemoteInterpolator.test.ts` 2/2, `arenaParity.test.ts` 2/2).
+  - `pnpm --filter @jacksouls/web build`: `tsc --noEmit` limpo + `vite build` em `1.47s`.
+- **Rulings Logged:**
+  - `rapier3d = "=0.22.0"`: `ColliderBuilder::trimesh()` retorna `ColliderBuilder` direto (sem `Result`).
+  - `data/arenas.json`: spawns de `2v2` ordenados alternadamente (`team: 1, 2, 1, 2`) para balanceamento imediato quando 2 jogadores entram.
+  - `crates/server/src/room.rs`: assertion de benchmark `< 2000 µs` aplicada em `--release` (`25000 µs` em debug sem otimização).
+  - `crates/server/src/lib.rs`: `build_app()` extraído para permitir teste E2E em porta efêmera `127.0.0.1:0`.
+  - `apps/web/src/net/NetSession.ts`: carregamento dinâmico tipado de `../wasm-pkg/` para `tsc --noEmit` funcionar antes de `build:wasm`.
 - **Status per Task:**
-  - [ ] Task 1: Toolchain Rust/WASM/Node & Sanity Check do Workspace
-  - [ ] Task 2: Catálogo Unificado de Dados (`arenas.json` & `weapons.json`) + Anti-Cheat Input Sanitizer
-  - [ ] Task 3: Física Determinística Guiada por Dados
-  - [ ] Task 4: Combate Souls Completo & Determinismo
-  - [ ] Task 5: Cliente WASM Determinístico (Codec, Predição & Reconciliação)
-  - [ ] Task 6: Servidor Autoritativo Multi-Sala & Lag Compensation
-  - [ ] Task 7: Arena Detalhada & Atmosfera Procedural Dark Fantasy
-  - [ ] Task 8: Cliente 3D Multiplayer, Câmera Lock-On & VFX
-  - [ ] Task 9: Auditoria Final E2E & Gate do Sentinel
+  - [x] Task 1: Toolchain Rust/WASM/Node & Sanity Check do Workspace
+  - [x] Task 2: Catálogo Unificado de Dados (`arenas.json` & `weapons.json`) + Anti-Cheat Input Sanitizer
+  - [x] Task 3: Física Determinística Guiada por Dados
+  - [x] Task 4: Combate Souls Completo & Determinismo
+  - [x] Task 5: Cliente WASM Determinístico (Codec, Predição & Reconciliação)
+  - [x] Task 6: Servidor Autoritativo Multi-Sala & Lag Compensation
+  - [x] Task 7: Arena Detalhada & Atmosfera Procedural Dark Fantasy
+  - [x] Task 8: Cliente 3D Multiplayer, Câmera Lock-On & VFX
+  - [x] Task 9: Auditoria Final E2E & Gate do Sentinel
 
 ---
 

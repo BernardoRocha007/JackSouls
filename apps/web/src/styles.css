@@ -26,6 +26,13 @@ body,
   padding: 20px 24px;
 }
 
+.top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
 .bars {
   width: 320px;
   display: flex;
@@ -70,7 +77,7 @@ body,
 
 .badge {
   align-self: flex-start;
-  margin-top: 4px;
+  margin-top: 2px;
   padding: 3px 9px;
   font-family: ui-monospace, monospace;
   font-size: 11px;
@@ -78,6 +85,64 @@ body,
   background: rgba(14, 15, 20, 0.82);
   border: 1px solid #595142;
   color: #d8c8a2;
+}
+
+.top-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.mode-selector {
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.mode-btn {
+  padding: 5px 10px;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: rgba(14, 15, 20, 0.84);
+  border: 1px solid #595142;
+  color: #cfc5b0;
+  cursor: pointer;
+}
+
+.mode-btn.active,
+.mode-btn:hover {
+  border-color: #c9a55c;
+  color: #f4e6c1;
+  background: rgba(45, 38, 26, 0.92);
+}
+
+.badge.net,
+.badge.perf {
+  align-self: flex-end;
+}
+
+.event-banner {
+  align-self: center;
+  font-size: 42px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #f2d48f;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.92);
+  opacity: 0;
+  transform: scale(0.95);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.event-banner.visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.event-banner.danger {
+  color: #c6382f;
 }
 
 .controls-hint {

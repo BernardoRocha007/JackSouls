@@ -2,6 +2,10 @@
   "id": "ruinas_da_fenda",
   "name": "Ruínas da Fenda",
   "boundsRadius": 30,
+  "wallSegments": 16,
+  "wallRadius": 27.5,
+  "wallThickness": 1.6,
+  "wallBaseHeight": 5.0,
   "spawns": {
     "1v1": [
       { "x": -10, "y": 0.2, "z": 0, "yaw": 1.5708 },
@@ -9,8 +13,8 @@
     ],
     "2v2": [
       { "x": -11, "y": 0.2, "z": -3.5, "yaw": 1.5708, "team": 1 },
-      { "x": -11, "y": 0.2, "z": 3.5, "yaw": 1.5708, "team": 1 },
       { "x": 11, "y": 0.2, "z": -3.5, "yaw": -1.5708, "team": 2 },
+      { "x": -11, "y": 0.2, "z": 3.5, "yaw": 1.5708, "team": 1 },
       { "x": 11, "y": 0.2, "z": 3.5, "yaw": -1.5708, "team": 2 }
     ],
     "ffa": [
@@ -44,6 +48,16 @@
     { "pos": [8.5, 0, 8.5], "radius": 1.1, "height": 6.8 },
     { "pos": [-7.2, 3.4, -18.5], "radius": 0.9, "height": 4.6 },
     { "pos": [7.2, 3.4, -18.5], "radius": 0.9, "height": 3.8 }
+  ],
+  "lowWalls": [
+    { "id": "cover_nw", "pos": [-6.2, 0.55, -3.2], "size": [3.2, 1.1, 0.7], "yaw": 0.45 },
+    { "id": "cover_se", "pos": [6.2, 0.55, 3.2], "size": [3.2, 1.1, 0.7], "yaw": 0.45 },
+    { "id": "balustrade_north_l", "pos": [-8.2, 3.95, -14.3], "size": [2.2, 1.1, 0.6], "yaw": 0.0 },
+    { "id": "balustrade_north_r", "pos": [8.2, 3.95, -14.3], "size": [2.2, 1.1, 0.6], "yaw": 0.0 }
+  ],
+  "arches": [
+    { "pos": [0, 3.4, -22.2], "width": 7.5, "height": 6.2, "yaw": 0.0 },
+    { "pos": [0, 2.2, 22.0], "width": 6.4, "height": 5.2, "yaw": 0.0 }
   ],
   "braziers": [
     { "pos": [-4.4, 0.44, -4.4], "intensity": 18, "distance": 16 },

@@ -1,53 +1,31 @@
-use crate::protocol::{ActionInput, ActionState, CombatEvent, FighterSnapshot, FIXED_DT, PlayerId};
-
-#[derive(Debug, Clone, Copy)]
-pub struct AttackProfile {
-    pub startup_ticks: u16,
-    pub active_ticks: u16,
-    pub recovery_ticks: u16,
-    pub stamina_cost: f32,
-    pub damage: i32,
-    pub guard_stamina_damage: f32,
-    pub range: f32,
-    pub radius: f32,
-}
-
-pub const LIGHT_ATTACK: AttackProfile = AttackProfile {
-    startup_ticks: 10,
-    active_ticks: 6,
-    recovery_ticks: 14,
-    stamina_cost: 18.0,
-    damage: 22,
-    guard_stamina_damage: 24.0,
-    range: 2.3,
-    radius: 0.85,
-};
-
-pub const HEAVY_ATTACK: AttackProfile = AttackProfile {
-    startup_ticks: 20,
-    active_ticks: 8,
-    recovery_ticks: 22,
-    stamina_cost: 34.0,
-    damage: 44,
-    guard_stamina_damage: 52.0,
-    range: 2.6,
-    radius: 1.0,
-};
+use crate::data::{game_data, AttackData};
+use crate::protocol::{ActionInput, ActionState, CombatEvent, FighterSnapshot, PlayerId, FIXED_DT};
 
 pub const ROLL_TOTAL_TICKS: u16 = 28;
 pub const ROLL_IFRAME_START: u16 = 2;
 pub const ROLL_IFRAME_END: u16 = 16;
 pub const ROLL_STAMINA_COST: f32 = 22.0;
 
-pub const PARRY_STARTUP_TICKS: u16 = 6;
-pub const PARRY_ACTIVE_TICKS: u16 = 10;
-pub const PARRY_RECOVERY_TICKS: u16 = 20;
-pub const PARRY_STAMINA_COST: f32 = 16.0;
-
 pub const HITSTUN_TICKS: u16 = 16;
 pub const GUARD_BREAK_TICKS: u16 = 45;
 pub const PARRIED_TICKS: u16 = 60;
+pub const RESPAWN_TICKS: u16 = 180; // 3.0s @ 60 Hz
 pub const INPUT_BUFFER_TICKS: u16 = 9; // 150 ms
+pub const TRACKING_WINDOW_TICKS: u16 = 4;
+pub const COMBO_CANCEL_TAIL_TICKS: u16 = 6;
+pub const KNOCKBACK_DECAY: f32 = 12.0;
+
+pub fn light_attack_data() -> AttackData {
+    game_data().default_weapon().light
+}
+
+pub fn light2_attack_data() -> AttackData {
+    game_data().default_weapon().light2
+}
+
+pub fn heavy_attack_data() -> AttackData {
+    game_data().default_weapon().heavy
+}
 
 #[derive(Debug, Clone)]
 pub struct Fighter {
@@ -58,6 +36,9 @@ pub struct Fighter {
     pub z: f32,
     pub vy: f32,
     pub yaw: f32,
+    pub kb_vx: f32,
+    pub kb_vz: f32,
+    pub spawn_pos: (f32, f32, f32, f32),
     pub hp: i32,
     pub max_hp: i32,
     pub stamina: f32,
@@ -81,6 +62,9 @@ impl Fighter {
             z,
             vy: 0.0,
             yaw,
+            kb_vx: 0.0,
+            kb_vz: 0.0,
+            spawn_pos: (x, y, z, yaw),
             hp: 100,
             max_hp: 100,
             stamina: 100.0,
@@ -103,6 +87,8 @@ impl Fighter {
             y: self.y,
             z: self.z,
             yaw: self.yaw,
+            kb_vx: self.kb_vx,
+            kb_vz: self.kb_vz,
             hp: self.hp,
             max_hp: self.max_hp,
             stamina: self.stamina,
@@ -113,6 +99,23 @@ impl Fighter {
         }
     }
 
+    pub fn apply_snapshot(&mut self, snap: &FighterSnapshot) {
+        self.team_id = snap.team_id;
+        self.x = snap.x;
+        self.y = snap.y;
+        self.z = snap.z;
+        self.yaw = snap.yaw;
+        self.kb_vx = snap.kb_vx;
+        self.kb_vz = snap.kb_vz;
+        self.hp = snap.hp;
+        self.max_hp = snap.max_hp;
+        self.stamina = snap.stamina;
+        self.max_stamina = snap.max_stamina;
+        self.state = snap.state;
+        self.state_tick = snap.state_tick;
+        self.grounded = snap.grounded;
+    }
+
     pub fn is_invulnerable(&self) -> bool {
         self.state == ActionState::Roll
             && self.state_tick >= ROLL_IFRAME_START
@@ -120,15 +123,17 @@ impl Fighter {
     }
 
     pub fn is_parry_active(&self) -> bool {
+        let p = game_data().default_shield().parry;
         self.state == ActionState::Parry
-            && self.state_tick >= PARRY_STARTUP_TICKS
-            && self.state_tick < PARRY_STARTUP_TICKS + PARRY_ACTIVE_TICKS
+            && self.state_tick >= p.startup_ticks
+            && self.state_tick < p.startup_ticks + p.active_ticks
     }
 
-    pub fn active_attack_profile(&self) -> Option<AttackProfile> {
+    pub fn active_attack_profile(&self) -> Option<AttackData> {
         let profile = match self.state {
-            ActionState::AttackLight => LIGHT_ATTACK,
-            ActionState::AttackHeavy => HEAVY_ATTACK,
+            ActionState::AttackLight => light_attack_data(),
+            ActionState::AttackLight2 => light2_attack_data(),
+            ActionState::AttackHeavy => heavy_attack_data(),
             _ => return None,
         };
         let active_end = profile.startup_ticks + profile.active_ticks;
@@ -146,6 +151,14 @@ impl Fighter {
         )
     }
 
+    pub fn can_track_yaw(&self) -> bool {
+        self.can_accept_action()
+            || (matches!(
+                self.state,
+                ActionState::AttackLight | ActionState::AttackLight2 | ActionState::AttackHeavy
+            ) && self.state_tick <= TRACKING_WINDOW_TICKS)
+    }
+
     pub fn queue_action(&mut self, action: ActionInput) {
         match action {
             ActionInput::None => {}
@@ -159,6 +172,10 @@ impl Fighter {
 
     pub fn tick_fsm(&mut self, moving: bool) {
         if self.state == ActionState::Dead {
+            self.state_tick = self.state_tick.saturating_add(1);
+            if self.state_tick >= RESPAWN_TICKS {
+                self.respawn();
+            }
             return;
         }
 
@@ -185,22 +202,55 @@ impl Fighter {
 
         self.state_tick = self.state_tick.saturating_add(1);
 
+        // Decaimento de knockback horizontal
+        let kb_mag = (self.kb_vx * self.kb_vx + self.kb_vz * self.kb_vz).sqrt();
+        if kb_mag > 0.001 {
+            let new_mag = (kb_mag - KNOCKBACK_DECAY * FIXED_DT).max(0.0);
+            let scale = new_mag / kb_mag;
+            self.kb_vx *= scale;
+            self.kb_vz *= scale;
+        } else {
+            self.kb_vx = 0.0;
+            self.kb_vz = 0.0;
+        }
+
+        let light = light_attack_data();
+        let light2 = light2_attack_data();
+        let heavy = heavy_attack_data();
+        let parry = game_data().default_shield().parry;
+
+        // Cancel de combo AttackLight -> AttackLight2 durante o final do recovery
+        if self.state == ActionState::AttackLight {
+            let total = light.startup_ticks + light.active_ticks + light.recovery_ticks;
+            let cancel_start = total.saturating_sub(COMBO_CANCEL_TAIL_TICKS);
+            if self.state_tick >= cancel_start {
+                if let Some((ActionInput::AttackLight, _)) = self.buffered_action {
+                    if self.stamina >= light2.stamina_cost {
+                        self.buffered_action = None;
+                        self.stamina -= light2.stamina_cost;
+                        self.attack_instance_id = self.attack_instance_id.wrapping_add(1);
+                        self.hit_targets.clear();
+                        self.enter_state(ActionState::AttackLight2);
+                        return;
+                    }
+                }
+            }
+        }
+
         let finished = match self.state {
             ActionState::Roll => self.state_tick >= ROLL_TOTAL_TICKS,
             ActionState::AttackLight => {
+                self.state_tick >= light.startup_ticks + light.active_ticks + light.recovery_ticks
+            }
+            ActionState::AttackLight2 => {
                 self.state_tick
-                    >= LIGHT_ATTACK.startup_ticks
-                        + LIGHT_ATTACK.active_ticks
-                        + LIGHT_ATTACK.recovery_ticks
+                    >= light2.startup_ticks + light2.active_ticks + light2.recovery_ticks
             }
             ActionState::AttackHeavy => {
-                self.state_tick
-                    >= HEAVY_ATTACK.startup_ticks
-                        + HEAVY_ATTACK.active_ticks
-                        + HEAVY_ATTACK.recovery_ticks
+                self.state_tick >= heavy.startup_ticks + heavy.active_ticks + heavy.recovery_ticks
             }
             ActionState::Parry => {
-                self.state_tick >= PARRY_STARTUP_TICKS + PARRY_ACTIVE_TICKS + PARRY_RECOVERY_TICKS
+                self.state_tick >= parry.startup_ticks + parry.active_ticks + parry.recovery_ticks
             }
             ActionState::Hitstun => self.state_tick >= HITSTUN_TICKS,
             ActionState::GuardBreak => self.state_tick >= GUARD_BREAK_TICKS,
@@ -247,33 +297,53 @@ impl Fighter {
         if !self.grounded {
             return false;
         }
+        let light = light_attack_data();
+        let heavy = heavy_attack_data();
+        let parry = game_data().default_shield().parry;
+
         match action {
             ActionInput::Roll if self.stamina >= ROLL_STAMINA_COST => {
                 self.stamina -= ROLL_STAMINA_COST;
                 self.enter_state(ActionState::Roll);
                 true
             }
-            ActionInput::AttackLight if self.stamina >= LIGHT_ATTACK.stamina_cost => {
-                self.stamina -= LIGHT_ATTACK.stamina_cost;
+            ActionInput::AttackLight if self.stamina >= light.stamina_cost => {
+                self.stamina -= light.stamina_cost;
                 self.attack_instance_id = self.attack_instance_id.wrapping_add(1);
                 self.hit_targets.clear();
                 self.enter_state(ActionState::AttackLight);
                 true
             }
-            ActionInput::AttackHeavy if self.stamina >= HEAVY_ATTACK.stamina_cost => {
-                self.stamina -= HEAVY_ATTACK.stamina_cost;
+            ActionInput::AttackHeavy if self.stamina >= heavy.stamina_cost => {
+                self.stamina -= heavy.stamina_cost;
                 self.attack_instance_id = self.attack_instance_id.wrapping_add(1);
                 self.hit_targets.clear();
                 self.enter_state(ActionState::AttackHeavy);
                 true
             }
-            ActionInput::Parry if self.stamina >= PARRY_STAMINA_COST => {
-                self.stamina -= PARRY_STAMINA_COST;
+            ActionInput::Parry if self.stamina >= parry.stamina_cost => {
+                self.stamina -= parry.stamina_cost;
                 self.enter_state(ActionState::Parry);
                 true
             }
             _ => false,
         }
+    }
+
+    pub fn respawn(&mut self) {
+        self.x = self.spawn_pos.0;
+        self.y = self.spawn_pos.1;
+        self.z = self.spawn_pos.2;
+        self.yaw = self.spawn_pos.3;
+        self.vy = 0.0;
+        self.kb_vx = 0.0;
+        self.kb_vz = 0.0;
+        self.hp = self.max_hp;
+        self.stamina = self.max_stamina;
+        self.blocking_held = false;
+        self.buffered_action = None;
+        self.hit_targets.clear();
+        self.enter_state(ActionState::Idle);
     }
 
     pub fn enter_state(&mut self, next: ActionState) {
@@ -291,7 +361,7 @@ impl Fighter {
 pub fn resolve_melee_exchange(
     attacker: &mut Fighter,
     defender: &mut Fighter,
-    profile: AttackProfile,
+    profile: AttackData,
 ) -> Option<CombatEvent> {
     if attacker.id == defender.id || defender.state == ActionState::Dead {
         return None;
@@ -330,12 +400,18 @@ pub fn resolve_melee_exchange(
         });
     }
 
-    // Vetor normalizado do defensor para o atacante (para checar defesa frontal)
+    // Vetor normalizado do defensor para o atacante (checagem frontal)
     let to_att_x = attacker.x - defender.x;
     let to_att_z = attacker.z - defender.z;
-    let len = (to_att_x * to_att_x + to_att_z * to_att_z).sqrt().max(1e-5);
+    let len = (to_att_x * to_att_x + to_att_z * to_att_z)
+        .sqrt()
+        .max(1e-5);
     let (def_fx, def_fz) = defender.forward_xz();
     let facing_dot = (def_fx * (to_att_x / len)) + (def_fz * (to_att_z / len));
+
+    // Direção de knockback (do atacante para o defensor)
+    let kb_dx = -to_att_x / len;
+    let kb_dz = -to_att_z / len;
 
     // 2. Parry frontal
     if defender.is_parry_active() && facing_dot > 0.35 {
@@ -348,9 +424,12 @@ pub fn resolve_melee_exchange(
 
     // 3. Block frontal
     if defender.state == ActionState::Block && facing_dot > 0.25 {
-        let chip = ((profile.damage as f32) * 0.15).round() as i32;
+        let reduction = game_data().default_shield().damage_reduction;
+        let chip = ((profile.damage as f32) * (1.0 - reduction)).round() as i32;
         defender.hp = (defender.hp - chip).max(0);
-        defender.stamina -= profile.guard_stamina_damage;
+        defender.stamina -= profile.stamina_guard_damage;
+        defender.kb_vx = kb_dx * (profile.knockback * 0.5);
+        defender.kb_vz = kb_dz * (profile.knockback * 0.5);
         if defender.stamina <= 0.0 {
             defender.stamina = 0.0;
             defender.enter_state(ActionState::GuardBreak);
@@ -362,13 +441,23 @@ pub fn resolve_melee_exchange(
         return Some(CombatEvent::Blocked {
             attacker: attacker.id,
             target: defender.id,
-            stamina_loss: profile.guard_stamina_damage as i32,
+            stamina_loss: profile.stamina_guard_damage as i32,
             chip_damage: chip,
         });
     }
 
-    // 4. Hit direto
-    defender.hp = (defender.hp - profile.damage).max(0);
+    // 4. Hit direto (com multiplicador crítico se o alvo estiver Parried ou GuardBreak)
+    let critical = matches!(defender.state, ActionState::Parried | ActionState::GuardBreak);
+    let damage = if critical {
+        ((profile.damage as f32) * game_data().weapons.critical_multiplier).round() as i32
+    } else {
+        profile.damage
+    };
+
+    defender.kb_vx = kb_dx * profile.knockback;
+    defender.kb_vz = kb_dz * profile.knockback;
+    defender.hp = (defender.hp - damage).max(0);
+
     if defender.hp == 0 {
         defender.enter_state(ActionState::Dead);
         return Some(CombatEvent::FighterDied {
@@ -380,16 +469,19 @@ pub fn resolve_melee_exchange(
     Some(CombatEvent::Hit {
         attacker: attacker.id,
         target: defender.id,
-        damage: profile.damage,
+        damage,
+        critical,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::InputCmd;
+    use crate::SimulationWorld;
+    use std::collections::BTreeMap;
 
     fn setup_duel() -> (Fighter, Fighter) {
-        // Atacante em z=0 olhando +Z (yaw=0); Defensor em z=1.5 olhando -Z (yaw=PI)
         let a = Fighter::new(1, Some(1), 0.0, 0.0, 0.0, 0.0);
         let d = Fighter::new(2, Some(2), 0.0, 0.0, 1.5, std::f32::consts::PI);
         (a, d)
@@ -398,50 +490,73 @@ mod tests {
     #[test]
     fn iframe_roll_beats_active_attack() {
         let (mut a, mut d) = setup_duel();
+        let light = light_attack_data();
         a.enter_state(ActionState::AttackLight);
-        a.state_tick = LIGHT_ATTACK.startup_ticks;
+        a.state_tick = light.startup_ticks;
         d.enter_state(ActionState::Roll);
         d.state_tick = ROLL_IFRAME_START + 1;
 
-        let ev = resolve_melee_exchange(&mut a, &mut d, LIGHT_ATTACK);
-        assert_eq!(ev, Some(CombatEvent::Evaded { attacker: 1, defender: 2 }));
+        let ev = resolve_melee_exchange(&mut a, &mut d, light);
+        assert_eq!(
+            ev,
+            Some(CombatEvent::Evaded {
+                attacker: 1,
+                defender: 2
+            })
+        );
         assert_eq!(d.hp, 100);
     }
 
     #[test]
     fn frontal_parry_staggers_attacker() {
         let (mut a, mut d) = setup_duel();
+        let light = light_attack_data();
+        let parry = game_data().default_shield().parry;
         a.enter_state(ActionState::AttackLight);
-        a.state_tick = LIGHT_ATTACK.startup_ticks;
+        a.state_tick = light.startup_ticks;
         d.enter_state(ActionState::Parry);
-        d.state_tick = PARRY_STARTUP_TICKS;
+        d.state_tick = parry.startup_ticks;
 
-        let ev = resolve_melee_exchange(&mut a, &mut d, LIGHT_ATTACK);
-        assert_eq!(ev, Some(CombatEvent::Parried { attacker: 1, defender: 2 }));
+        let ev = resolve_melee_exchange(&mut a, &mut d, light);
+        assert_eq!(
+            ev,
+            Some(CombatEvent::Parried {
+                attacker: 1,
+                defender: 2
+            })
+        );
         assert_eq!(a.state, ActionState::Parried);
     }
 
     #[test]
     fn frontal_block_drains_stamina_and_triggers_guard_break() {
         let (mut a, mut d) = setup_duel();
+        let heavy = heavy_attack_data();
         a.enter_state(ActionState::AttackHeavy);
-        a.state_tick = HEAVY_ATTACK.startup_ticks;
+        a.state_tick = heavy.startup_ticks;
         d.enter_state(ActionState::Block);
         d.stamina = 30.0;
 
-        let ev = resolve_melee_exchange(&mut a, &mut d, HEAVY_ATTACK);
-        assert_eq!(ev, Some(CombatEvent::GuardBroken { attacker: 1, target: 2 }));
+        let ev = resolve_melee_exchange(&mut a, &mut d, heavy);
+        assert_eq!(
+            ev,
+            Some(CombatEvent::GuardBroken {
+                attacker: 1,
+                target: 2
+            })
+        );
         assert_eq!(d.state, ActionState::GuardBreak);
     }
 
     #[test]
     fn same_attack_never_hits_same_target_twice() {
         let (mut a, mut d) = setup_duel();
+        let light = light_attack_data();
         a.enter_state(ActionState::AttackLight);
-        a.state_tick = LIGHT_ATTACK.startup_ticks;
+        a.state_tick = light.startup_ticks;
 
-        let first = resolve_melee_exchange(&mut a, &mut d, LIGHT_ATTACK);
-        let second = resolve_melee_exchange(&mut a, &mut d, LIGHT_ATTACK);
+        let first = resolve_melee_exchange(&mut a, &mut d, light);
+        let second = resolve_melee_exchange(&mut a, &mut d, light);
         assert!(matches!(first, Some(CombatEvent::Hit { .. })));
         assert_eq!(second, None);
     }
@@ -449,11 +564,112 @@ mod tests {
     #[test]
     fn elevation_difference_prevents_false_hit() {
         let (mut a, mut d) = setup_duel();
-        d.y = 3.4; // Defensor em plataforma elevada
+        let light = light_attack_data();
+        d.y = 3.4;
         a.enter_state(ActionState::AttackLight);
-        a.state_tick = LIGHT_ATTACK.startup_ticks;
+        a.state_tick = light.startup_ticks;
 
-        let ev = resolve_melee_exchange(&mut a, &mut d, LIGHT_ATTACK);
+        let ev = resolve_melee_exchange(&mut a, &mut d, light);
         assert_eq!(ev, None);
+    }
+
+    #[test]
+    fn backstab_bypasses_frontal_block_and_parry() {
+        let light = light_attack_data();
+        let parry = game_data().default_shield().parry;
+        let mut a = Fighter::new(1, Some(1), 0.0, 0.0, 0.0, 0.0);
+        // Defensor também olhando +Z (de costas para o atacante)
+        let mut d = Fighter::new(2, Some(2), 0.0, 0.0, 1.5, 0.0);
+        a.enter_state(ActionState::AttackLight);
+        a.state_tick = light.startup_ticks;
+        d.enter_state(ActionState::Parry);
+        d.state_tick = parry.startup_ticks;
+
+        let ev = resolve_melee_exchange(&mut a, &mut d, light);
+        assert_eq!(
+            ev,
+            Some(CombatEvent::Hit {
+                attacker: 1,
+                target: 2,
+                damage: 22,
+                critical: false,
+            })
+        );
+    }
+
+    #[test]
+    fn parried_or_guardbroken_target_takes_critical_damage() {
+        let (mut a, mut d) = setup_duel();
+        let light = light_attack_data();
+        a.enter_state(ActionState::AttackLight);
+        a.state_tick = light.startup_ticks;
+        d.enter_state(ActionState::Parried);
+
+        let ev = resolve_melee_exchange(&mut a, &mut d, light);
+        assert_eq!(
+            ev,
+            Some(CombatEvent::Hit {
+                attacker: 1,
+                target: 2,
+                damage: 33,
+                critical: true,
+            })
+        );
+    }
+
+    #[test]
+    fn buffered_light_attack_chains_into_attack_light_2() {
+        let light = light_attack_data();
+        let mut f = Fighter::new(1, None, 0.0, 0.0, 0.0, 0.0);
+        f.queue_action(ActionInput::AttackLight);
+        f.tick_fsm(false);
+        assert_eq!(f.state, ActionState::AttackLight);
+
+        let total = light.startup_ticks + light.active_ticks + light.recovery_ticks;
+        let buffer_at = total - COMBO_CANCEL_TAIL_TICKS;
+        for _ in 0..(buffer_at - 1) {
+            f.tick_fsm(false);
+        }
+        f.queue_action(ActionInput::AttackLight);
+        f.tick_fsm(false);
+        assert_eq!(f.state, ActionState::AttackLight2);
+    }
+
+    #[test]
+    fn airborne_fighter_cannot_roll_or_parry() {
+        let mut f = Fighter::new(1, None, 0.0, 3.4, 0.0, 0.0);
+        f.grounded = false;
+        f.queue_action(ActionInput::Roll);
+        f.tick_fsm(false);
+        assert_eq!(f.state, ActionState::Airborne);
+        assert_eq!(f.stamina, 100.0);
+        f.queue_action(ActionInput::Parry);
+        f.tick_fsm(false);
+        assert_eq!(f.state, ActionState::Airborne);
+        assert_eq!(f.stamina, 100.0);
+    }
+
+    #[test]
+    fn dead_fighter_respawns_after_180_ticks() {
+        let mut world = SimulationWorld::new();
+        world.spawn_fighter(1, Some(1), -10.0, 0.2, 0.0, 1.57);
+        {
+            let f = world.fighters.get_mut(&1).unwrap();
+            f.hp = 0;
+            f.x = 3.0;
+            f.enter_state(ActionState::Dead);
+        }
+        let empty: BTreeMap<PlayerId, InputCmd> = BTreeMap::new();
+        for _ in 0..(RESPAWN_TICKS - 1) {
+            world.step(&empty);
+        }
+        assert_eq!(world.fighters.get(&1).unwrap().state, ActionState::Dead);
+
+        world.step(&empty);
+        let f = world.fighters.get(&1).unwrap();
+        assert_eq!(f.state, ActionState::Idle);
+        assert_eq!(f.hp, 100);
+        assert_eq!(f.stamina, 100.0);
+        assert!((f.x - (-10.0)).abs() < 0.5);
     }
 }

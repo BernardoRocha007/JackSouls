@@ -2,15 +2,25 @@ import * as THREE from 'three';
 import './styles.css';
 import {
   applyDarkFantasyAtmosphere,
+  createAshParticles,
   createDarkFantasyPalette,
 } from './engine/materials/darkFantasyPalette';
 import { buildRuinasDaFenda } from './engine/arena/buildRuinasDaFenda';
 import { BaseFighterRig, type VisualCombatState } from './engine/character/BaseFighterRig';
+import { ThirdPersonCamera, type LockCandidate } from './engine/camera/ThirdPersonCamera';
+import { CombatFeedback } from './engine/vfx/CombatFeedback';
+import { NetSession, type CombatEventView, type ModeCode } from './net/NetSession';
+
+const FIXED_DT = 1 / 60;
 
 const container = document.getElementById('viewport')!;
 const hpFill = document.getElementById('hp-fill')!;
 const stFill = document.getElementById('st-fill')!;
 const stateBadge = document.getElementById('state-badge')!;
+const netBadge = document.getElementById('net-badge')!;
+const perfBadge = document.getElementById('perf-badge')!;
+const eventBanner = document.getElementById('event-banner')!;
+const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'));
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -23,77 +33,143 @@ const scene = new THREE.Scene();
 applyDarkFantasyAtmosphere(scene);
 
 const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 140);
+const tpCam = new ThirdPersonCamera();
 
 const palette = createDarkFantasyPalette();
 const arena = buildRuinasDaFenda(palette);
 scene.add(arena.group);
 
-// Personagem base do jogador + boneco-alvo de sparring no pátio central
-const playerRig = new BaseFighterRig(0x6d7582);
+const ash = createAshParticles(120);
+scene.add(ash.points);
+
+const feedback = new CombatFeedback();
+scene.add(feedback.group);
+
+const playerRig = new BaseFighterRig(0x6d7582, false);
 scene.add(playerRig.root);
 
-const dummyRig = new BaseFighterRig(0x7c3b36);
+const remoteRigs = new Map<number, BaseFighterRig>();
+const session = new NetSession();
+
+let bannerTimer: number | null = null;
+function showBanner(text: string, danger = false): void {
+  eventBanner.textContent = text;
+  eventBanner.classList.toggle('danger', danger);
+  eventBanner.classList.add('visible');
+  if (bannerTimer !== null) clearTimeout(bannerTimer);
+  bannerTimer = window.setTimeout(() => {
+    eventBanner.classList.remove('visible');
+  }, 1400);
+}
+
+let lastNetStatus = '';
+session.onStatusChange = (status) => {
+  if (status !== lastNetStatus) {
+    netBadge.textContent = status;
+    lastNetStatus = status;
+  }
+};
+
+session.onEvent = (ev: CombatEventView) => {
+  if (ev.Parried) {
+    const pos =
+      ev.Parried.defender === session.localId ? session.localFighter : getRemotePos(ev.Parried.defender);
+    feedback.trigger('PARRY', pos.x, pos.y, pos.z);
+    showBanner('PARRY!');
+  } else if (ev.GuardBroken) {
+    const pos =
+      ev.GuardBroken.target === session.localId
+        ? session.localFighter
+        : getRemotePos(ev.GuardBroken.target);
+    feedback.trigger('GUARD_BREAK', pos.x, pos.y, pos.z);
+    showBanner('GUARDA QUEBRADA');
+  } else if (ev.FighterDied) {
+    if (ev.FighterDied.victim === session.localId) {
+      showBanner('VOCÊ MORREU', true);
+    } else if (ev.FighterDied.killer === session.localId) {
+      showBanner('INIMIGO ABATIDO');
+    }
+  } else if (ev.Blocked) {
+    const pos =
+      ev.Blocked.target === session.localId ? session.localFighter : getRemotePos(ev.Blocked.target);
+    feedback.trigger('BLOCK', pos.x, pos.y, pos.z);
+  } else if (ev.Hit) {
+    const pos =
+      ev.Hit.target === session.localId ? session.localFighter : getRemotePos(ev.Hit.target);
+    feedback.trigger(ev.Hit.critical ? 'CRITICAL' : 'HIT', pos.x, pos.y, pos.z);
+  }
+};
+
+function getRemotePos(id: number): { x: number; y: number; z: number } {
+  const rig = remoteRigs.get(id);
+  if (rig) {
+    return { x: rig.root.position.x, y: rig.root.position.y, z: rig.root.position.z };
+  }
+  return session.localFighter;
+}
+
+// Bot-dummy local para treino quando offline
+const dummyRig = new BaseFighterRig(0x7c3b36, true);
 dummyRig.root.position.set(6, arena.sampleHeight(6, 0), 0);
 dummyRig.root.rotation.y = -Math.PI * 0.5;
 scene.add(dummyRig.root);
 
-// Estado local de validação imediata (será substituído por wasm-client + WebSocket server)
 const keys = new Set<string>();
-let lockOn = false;
-let cameraYaw = 0;
-const player = {
-  x: -8,
-  y: 0,
-  z: 0,
-  vy: 0,
-  yaw: Math.PI * 0.5,
-  hp: 100,
-  stamina: 100,
-  state: 'IDLE' as VisualCombatState,
-  timer: 0,
-  duration: 0,
-  blocking: false,
-};
+let queuedActionCode = 0; // 0=None, 1=Light, 2=Heavy, 3=Roll, 4=BlockStart, 5=BlockEnd, 6=Parry
+let blockingHeld = false;
 
-let lastHudHp = -1;
-let lastHudSt = -1;
-let lastHudState = '';
+modeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = Number(btn.dataset.mode) as ModeCode;
+    modeButtons.forEach((b) => b.classList.toggle('active', b === btn));
+    void session.connect(mode);
+  });
+});
 
 window.addEventListener('keydown', (e) => {
   const code = e.code;
   keys.add(code);
   if (code === 'Tab') {
     e.preventDefault();
-    lockOn = !lockOn;
+    tpCam.toggleLockOn(session.localFighter.x, session.localFighter.z, gatherLockCandidates());
   } else if (code === 'Space') {
     e.preventDefault();
-    triggerAction('ROLL', 0.46, 22);
+    queuedActionCode = 3;
   } else if (code === 'KeyE') {
-    triggerAction('ATTACK_HEAVY', 0.82, 34);
+    queuedActionCode = 2;
   } else if (code === 'KeyQ') {
-    triggerAction('PARRY', 0.58, 16);
+    queuedActionCode = 6;
   }
 });
 
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
 renderer.domElement.addEventListener('mousedown', (e) => {
+  if (document.pointerLockElement !== renderer.domElement && e.button === 0) {
+    renderer.domElement.requestPointerLock?.();
+  }
   if (e.button === 0) {
-    if (e.shiftKey) triggerAction('ATTACK_HEAVY', 0.82, 34);
-    else triggerAction('ATTACK_LIGHT', 0.5, 18);
+    queuedActionCode = e.shiftKey ? 2 : 1;
+  } else if (e.button === 1) {
+    e.preventDefault();
+    tpCam.toggleLockOn(session.localFighter.x, session.localFighter.z, gatherLockCandidates());
   } else if (e.button === 2) {
-    player.blocking = true;
+    blockingHeld = true;
+    queuedActionCode = 4;
   }
 });
 
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 2) player.blocking = false;
+  if (e.button === 2 && blockingHeld) {
+    blockingHeld = false;
+    queuedActionCode = 5;
+  }
 });
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousemove', (e) => {
-  if (!lockOn && e.buttons === 4) {
-    cameraYaw -= e.movementX * 0.005;
+  if (document.pointerLockElement === renderer.domElement || e.buttons === 4) {
+    tpCam.handleMouseMove(e.movementX, e.movementY);
   }
 });
 
@@ -103,117 +179,256 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-function triggerAction(next: VisualCombatState, durationSec: number, staminaCost: number): void {
-  const canAct = player.state === 'IDLE' || player.state === 'MOVE' || player.state === 'BLOCK';
-  if (!canAct || player.stamina < staminaCost) return;
-  player.stamina -= staminaCost;
-  player.state = next;
-  player.timer = 0;
-  player.duration = durationSec;
+function gatherLockCandidates(): LockCandidate[] {
+  const list: LockCandidate[] = [];
+  if (session.online) {
+    const sampled = session.interpolator.sample(performance.now());
+    for (const r of sampled.values()) {
+      list.push({ id: r.id, x: r.x, y: r.y, z: r.z, hp: r.hp });
+    }
+  } else {
+    list.push({
+      id: 999,
+      x: dummyRig.root.position.x,
+      y: dummyRig.root.position.y,
+      z: dummyRig.root.position.z,
+      hp: 100,
+    });
+  }
+  return list;
 }
 
-const clock = new THREE.Clock();
+// Fallback TS caso o pacote WASM ainda não tenha sido compilado
+const fallbackLocal = {
+  x: -8,
+  y: 0,
+  z: 0,
+  vy: 0,
+  yaw: Math.PI * 0.5,
+  stamina: 100,
+  state: 'Idle' as VisualCombatState,
+  stateTick: 0,
+  durationTicks: 0,
+};
 
-function animate(): void {
-  requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
-
+function stepFallback(mx: number, mz: number, yaw: number, actionCode: number): void {
   const committed =
-    player.state === 'ROLL' ||
-    player.state === 'ATTACK_LIGHT' ||
-    player.state === 'ATTACK_HEAVY' ||
-    player.state === 'PARRY';
+    fallbackLocal.state === 'Roll' ||
+    fallbackLocal.state === 'AttackLight' ||
+    fallbackLocal.state === 'AttackHeavy' ||
+    fallbackLocal.state === 'Parry';
 
   if (committed) {
-    player.timer += dt;
-    if (player.timer >= player.duration) {
-      player.state = 'IDLE';
-      player.timer = 0;
-      player.duration = 0;
+    fallbackLocal.stateTick += 1;
+    if (fallbackLocal.stateTick >= fallbackLocal.durationTicks) {
+      fallbackLocal.state = 'Idle';
+      fallbackLocal.stateTick = 0;
+      fallbackLocal.durationTicks = 0;
     }
-  }
-
-  let mx = 0;
-  let mz = 0;
-  if (keys.has('KeyW')) mz -= 1;
-  if (keys.has('KeyS')) mz += 1;
-  if (keys.has('KeyA')) mx -= 1;
-  if (keys.has('KeyD')) mx += 1;
-
-  const mag = Math.hypot(mx, mz);
-  if (mag > 0) {
-    mx /= mag;
-    mz /= mag;
-  }
-
-  // Vetor relativo à câmera
-  const cos = Math.cos(cameraYaw);
-  const sin = Math.sin(cameraYaw);
-  const wx = mx * cos + mz * sin;
-  const wz = -mx * sin + mz * cos;
-
-  if (!committed) {
-    if (player.blocking) player.state = 'BLOCK';
-    else if (mag > 0) player.state = 'MOVE';
-    else player.state = 'IDLE';
+  } else {
+    if (actionCode === 3 && fallbackLocal.stamina >= 22) {
+      fallbackLocal.stamina -= 22;
+      fallbackLocal.state = 'Roll';
+      fallbackLocal.stateTick = 0;
+      fallbackLocal.durationTicks = 28;
+    } else if (actionCode === 1 && fallbackLocal.stamina >= 18) {
+      fallbackLocal.stamina -= 18;
+      fallbackLocal.state = 'AttackLight';
+      fallbackLocal.stateTick = 0;
+      fallbackLocal.durationTicks = 30;
+    } else if (actionCode === 2 && fallbackLocal.stamina >= 34) {
+      fallbackLocal.stamina -= 34;
+      fallbackLocal.state = 'AttackHeavy';
+      fallbackLocal.stateTick = 0;
+      fallbackLocal.durationTicks = 50;
+    } else if (actionCode === 6 && fallbackLocal.stamina >= 16) {
+      fallbackLocal.stamina -= 16;
+      fallbackLocal.state = 'Parry';
+      fallbackLocal.stateTick = 0;
+      fallbackLocal.durationTicks = 36;
+    } else if (blockingHeld) {
+      fallbackLocal.state = 'Block';
+    } else if (Math.hypot(mx, mz) > 0.05) {
+      fallbackLocal.state = 'Move';
+    } else {
+      fallbackLocal.state = 'Idle';
+    }
+    fallbackLocal.yaw = yaw;
   }
 
   const speed =
-    player.state === 'ROLL' ? 9.2 : player.state === 'BLOCK' ? 2.4 : player.state === 'MOVE' ? 5.6 : 0;
-
-  if (player.state === 'ROLL') {
-    player.x += Math.sin(player.yaw) * speed * dt;
-    player.z += Math.cos(player.yaw) * speed * dt;
+    fallbackLocal.state === 'Roll'
+      ? 9.2
+      : fallbackLocal.state === 'Block'
+        ? 2.4
+        : fallbackLocal.state === 'Move'
+          ? 5.4
+          : 0;
+  if (fallbackLocal.state === 'Roll') {
+    fallbackLocal.x += Math.sin(fallbackLocal.yaw) * speed * FIXED_DT;
+    fallbackLocal.z += Math.cos(fallbackLocal.yaw) * speed * FIXED_DT;
   } else if (speed > 0) {
-    player.x += wx * speed * dt;
-    player.z += wz * speed * dt;
-    if (!lockOn) {
-      player.yaw = Math.atan2(wx, wz);
+    fallbackLocal.x += mx * speed * FIXED_DT;
+    fallbackLocal.z += mz * speed * FIXED_DT;
+  }
+  const dist = Math.hypot(fallbackLocal.x, fallbackLocal.z);
+  if (dist > 26.2) {
+    fallbackLocal.x = (fallbackLocal.x / dist) * 26.2;
+    fallbackLocal.z = (fallbackLocal.z / dist) * 26.2;
+  }
+  const groundY = arena.sampleHeight(fallbackLocal.x, fallbackLocal.z);
+  if (fallbackLocal.y > groundY + 0.05) {
+    fallbackLocal.vy = Math.max(fallbackLocal.vy - 22 * FIXED_DT, -26);
+    fallbackLocal.y = Math.max(groundY, fallbackLocal.y + fallbackLocal.vy * FIXED_DT);
+  } else {
+    fallbackLocal.y = groundY;
+    fallbackLocal.vy = 0;
+  }
+  const regen =
+    fallbackLocal.state === 'Idle' || fallbackLocal.state === 'Move'
+      ? 28
+      : fallbackLocal.state === 'Block'
+        ? 8
+        : 0;
+  fallbackLocal.stamina = Math.min(100, fallbackLocal.stamina + regen * FIXED_DT);
+
+  session.localFighter.x = fallbackLocal.x;
+  session.localFighter.y = fallbackLocal.y;
+  session.localFighter.z = fallbackLocal.z;
+  session.localFighter.yaw = fallbackLocal.yaw;
+  session.localFighter.stamina = fallbackLocal.stamina;
+  session.localFighter.state = fallbackLocal.state;
+  session.localFighter.stateTick = fallbackLocal.stateTick;
+}
+
+let accumulator = 0;
+let lastFrameMs = performance.now();
+let fpsAccum = 0;
+let fpsFrames = 0;
+let lastHudHp = -1;
+let lastHudSt = -1;
+let lastHudState = '';
+let lastPerfText = '';
+
+void session.connect(0);
+
+function animate(nowMs: number): void {
+  requestAnimationFrame(animate);
+  const dt = Math.min((nowMs - lastFrameMs) / 1000, 0.05);
+  lastFrameMs = nowMs;
+
+  arena.updateFlicker(nowMs / 1000);
+  ash.update(dt);
+  feedback.update(dt);
+
+  const candidates = gatherLockCandidates();
+  const lockTarget =
+    tpCam.lockTargetId !== null
+      ? (candidates.find((c) => c.id === tpCam.lockTargetId) ?? null)
+      : null;
+
+  accumulator += dt;
+  while (accumulator >= FIXED_DT) {
+    accumulator -= FIXED_DT;
+
+    let rx = 0;
+    let rz = 0;
+    if (keys.has('KeyW')) rz -= 1;
+    if (keys.has('KeyS')) rz += 1;
+    if (keys.has('KeyA')) rx -= 1;
+    if (keys.has('KeyD')) rx += 1;
+    const mag = Math.hypot(rx, rz);
+    if (mag > 0) {
+      rx /= mag;
+      rz /= mag;
+    }
+
+    const cos = Math.cos(tpCam.yaw);
+    const sin = Math.sin(tpCam.yaw);
+    const wx = rx * cos + rz * sin;
+    const wz = -rx * sin + rz * cos;
+
+    let desiredYaw = session.localFighter.yaw;
+    if (lockTarget) {
+      desiredYaw = Math.atan2(
+        lockTarget.x - session.localFighter.x,
+        lockTarget.z - session.localFighter.z,
+      );
+    } else if (mag > 0) {
+      desiredYaw = Math.atan2(wx, wz);
+    }
+
+    const act = queuedActionCode;
+    queuedActionCode = 0;
+
+    if (
+      !session.stepInput(
+        wx,
+        wz,
+        desiredYaw,
+        lockTarget ? lockTarget.id : -1,
+        act,
+      )
+    ) {
+      stepFallback(wx, wz, desiredYaw, act);
     }
   }
 
-  if (lockOn) {
-    player.yaw = Math.atan2(dummyRig.root.position.x - player.x, dummyRig.root.position.z - player.z);
-    cameraYaw = THREE.MathUtils.lerp(cameraYaw, player.yaw + Math.PI, 0.08);
+  // Atualiza jogador local (congela pose durante hitstop para peso de impacto)
+  const lf = session.localFighter;
+  playerRig.root.position.set(lf.x, lf.y, lf.z);
+  playerRig.root.rotation.y = lf.yaw;
+  if (!feedback.isHitstopActive()) {
+    playerRig.applyPose(lf.state, lf.stateTick);
   }
 
-  // Limite circular da arena + terreno inclinado/plataformas
-  const dist = Math.hypot(player.x, player.z);
-  if (dist > 26.2) {
-    player.x = (player.x / dist) * 26.2;
-    player.z = (player.z / dist) * 26.2;
-  }
+  // Atualiza lutadores remotos interpolados (ou dummy local quando offline)
+  let totalFighters = 1;
+  if (session.online) {
+    dummyRig.root.visible = false;
+    const sampled = session.interpolator.sample(nowMs);
+    totalFighters += sampled.size;
 
-  const groundY = arena.sampleHeight(player.x, player.z);
-  if (player.y > groundY + 0.05) {
-    player.vy = Math.max(player.vy - 22 * dt, -26);
-    player.y = Math.max(groundY, player.y + player.vy * dt);
+    for (const [id, rig] of remoteRigs) {
+      if (!sampled.has(id)) {
+        scene.remove(rig.root);
+        rig.dispose();
+        remoteRigs.delete(id);
+      }
+    }
+    for (const [id, rf] of sampled) {
+      let rig = remoteRigs.get(id);
+      if (!rig) {
+        rig = new BaseFighterRig(0x8c3a32, true);
+        scene.add(rig.root);
+        remoteRigs.set(id, rig);
+      }
+      rig.root.position.set(rf.x, rf.y, rf.z);
+      rig.root.rotation.y = rf.yaw;
+      rig.setHpRatio(rf.hp / Math.max(1, rf.maxHp), camera);
+      if (!feedback.isHitstopActive()) {
+        rig.applyPose(rf.state as VisualCombatState, rf.stateTick);
+      }
+    }
   } else {
-    player.y = groundY;
-    player.vy = 0;
+    dummyRig.root.visible = true;
+    dummyRig.setHpRatio(1, camera);
+    totalFighters = 2;
   }
 
-  // Regeneração de stamina
-  const regen = player.state === 'IDLE' || player.state === 'MOVE' ? 28 : player.state === 'BLOCK' ? 8 : 0;
-  player.stamina = Math.min(100, player.stamina + regen * dt);
-
-  playerRig.root.position.set(player.x, player.y, player.z);
-  playerRig.root.rotation.y = player.yaw;
-  playerRig.applyPose(player.state, player.duration > 0 ? player.timer / player.duration : 0);
-
-  // Câmera terceira pessoa suave
-  const camTarget = new THREE.Vector3(player.x, player.y + 1.6, player.z);
-  const desiredCam = new THREE.Vector3(
-    player.x + Math.sin(cameraYaw) * 6.8,
-    player.y + 3.8,
-    player.z + Math.cos(cameraYaw) * 6.8,
+  tpCam.update(
+    camera,
+    lf.x,
+    lf.y,
+    lf.z,
+    lockTarget,
+    arena.sampleHeight,
+    feedback.shakeOffset,
   );
-  camera.position.lerp(desiredCam, 0.12);
-  camera.lookAt(camTarget);
 
-  // Dirty-checking no HUD (zero manipulação desnecessária de DOM)
-  const hpInt = Math.round(player.hp);
-  const stInt = Math.round(player.stamina);
+  // Dirty-checking no HUD
+  const hpInt = Math.round((lf.hp / Math.max(1, lf.maxHp)) * 100);
+  const stInt = Math.round((lf.stamina / Math.max(1, lf.maxStamina)) * 100);
   if (hpInt !== lastHudHp) {
     hpFill.style.width = `${hpInt}%`;
     lastHudHp = hpInt;
@@ -222,12 +437,38 @@ function animate(): void {
     stFill.style.width = `${stInt}%`;
     lastHudSt = stInt;
   }
-  if (player.state !== lastHudState) {
-    stateBadge.textContent = lockOn ? `${player.state} · LOCK` : player.state;
-    lastHudState = player.state;
+  const stateText = lockTarget ? `${lf.state} · LOCK` : lf.state;
+  if (stateText !== lastHudState) {
+    stateBadge.textContent = stateText;
+    lastHudState = stateText;
+  }
+
+  fpsAccum += dt;
+  fpsFrames += 1;
+  if (fpsAccum >= 0.5) {
+    const fps = Math.round(fpsFrames / fpsAccum);
+    const nextPerf = `${fps} FPS · ${totalFighters} lutadores`;
+    if (nextPerf !== lastPerfText) {
+      perfBadge.textContent = nextPerf;
+      lastPerfText = nextPerf;
+    }
+    fpsAccum = 0;
+    fpsFrames = 0;
   }
 
   renderer.render(scene, camera);
 }
 
-animate();
+requestAnimationFrame(animate);
+
+window.addEventListener('beforeunload', () => {
+  session.disconnect();
+  arena.dispose();
+  palette.dispose();
+  ash.dispose();
+  feedback.dispose();
+  playerRig.dispose();
+  dummyRig.dispose();
+  for (const r of remoteRigs.values()) r.dispose();
+  renderer.dispose();
+});
