@@ -1,0 +1,12 @@
+[package]
+name = "jacksouls-wasm-client"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jacksouls-core-sim = { path = "../core-sim" }
+wasm-bindgen = "0.2"
+postcard.workspace = true

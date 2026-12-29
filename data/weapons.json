@@ -1,0 +1,43 @@
+{
+  "weapons": {
+    "iron_longsword": {
+      "id": "iron_longsword",
+      "name": "Espada Longa de Ferro",
+      "light": {
+        "startupTicks": 10,
+        "activeTicks": 6,
+        "recoveryTicks": 14,
+        "staminaCost": 18,
+        "damage": 22,
+        "staminaGuardDamage": 24,
+        "range": 2.3,
+        "radius": 0.85,
+        "knockback": 2.5
+      },
+      "heavy": {
+        "startupTicks": 20,
+        "activeTicks": 8,
+        "recoveryTicks": 22,
+        "staminaCost": 34,
+        "damage": 44,
+        "staminaGuardDamage": 52,
+        "range": 2.6,
+        "radius": 1.0,
+        "knockback": 5.0
+      }
+    }
+  },
+  "shields": {
+    "heater_shield": {
+      "id": "heater_shield",
+      "name": "Escudo Base",
+      "damageReduction": 0.85,
+      "parry": {
+        "startupTicks": 6,
+        "activeTicks": 10,
+        "recoveryTicks": 20,
+        "staminaCost": 16
+      }
+    }
+  }
+}

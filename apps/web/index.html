@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>JackSouls — Ruínas da Fenda</title>
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="hud">
+      <div class="bars">
+        <div class="bar-row">
+          <span class="label">HP</span>
+          <div class="track"><div id="hp-fill" class="fill hp"></div></div>
+        </div>
+        <div class="bar-row">
+          <span class="label">ST</span>
+          <div class="track"><div id="st-fill" class="fill st"></div></div>
+        </div>
+        <div id="state-badge" class="badge">IDLE</div>
+      </div>
+      <div class="controls-hint">
+        <strong>WASD</strong> Mover · <strong>Space</strong> Roll · <strong>Clique Esq</strong> Ataque Fraco ·
+        <strong>E / Shift+Esq</strong> Ataque Pesado · <strong>Clique Dir</strong> Bloqueio ·
+        <strong>Q</strong> Parry · <strong>Tab</strong> Lock-On
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

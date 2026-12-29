@@ -1,0 +1,10 @@
+[package]
+name = "jacksouls-core-sim"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rapier3d.workspace = true
+nalgebra.workspace = true

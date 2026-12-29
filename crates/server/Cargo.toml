@@ -1,0 +1,13 @@
+[package]
+name = "jacksouls-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jacksouls-core-sim = { path = "../core-sim" }
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"
+postcard.workspace = true
+tracing = "0.1"
+tracing-subscriber = "0.3"
