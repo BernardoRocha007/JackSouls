@@ -25,6 +25,41 @@ interface RiggedTemplate {
 }
 
 let cachedRiggedPromise: Promise<RiggedTemplate> | null = null;
+let cachedSwordPromise: Promise<THREE.Group> | null = null;
+let cachedShieldPromise: Promise<THREE.Group> | null = null;
+
+function loadStaticPropTemplate(url: string): Promise<THREE.Group> {
+  const loader = new GLTFLoader();
+  return loader.loadAsync(url).then((gltf) => {
+    gltf.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    return gltf.scene;
+  });
+}
+
+function loadSwordTemplate(): Promise<THREE.Group> {
+  if (!cachedSwordPromise) {
+    cachedSwordPromise = loadStaticPropTemplate('/models/iron_longsword.glb?v=1').catch((err) => {
+      cachedSwordPromise = null;
+      throw err;
+    });
+  }
+  return cachedSwordPromise;
+}
+
+function loadShieldTemplate(): Promise<THREE.Group> {
+  if (!cachedShieldPromise) {
+    cachedShieldPromise = loadStaticPropTemplate('/models/round_shield.glb?v=1').catch((err) => {
+      cachedShieldPromise = null;
+      throw err;
+    });
+  }
+  return cachedShieldPromise;
+}
 
 function loadRiggedTemplate(): Promise<RiggedTemplate> {
   if (!cachedRiggedPromise) {
@@ -187,13 +222,64 @@ export class BaseFighterRig {
     const hilt = new THREE.Mesh(hiltGeom, shieldMat);
     hilt.position.set(0, -0.02, 0);
     this.weaponGroup.add(hilt);
+    const fallbackSwordMeshes: THREE.Object3D[] = [blade, guard, hilt];
 
-    // Escudo Base (acoplado ao antebraço esquerdo LeftForeArm; oculto no modo great_sword)
+    // Escudo Base (fallback instantâneo até round_shield.glb carregar)
     const shieldGeom = new THREE.BoxGeometry(0.42, 0.56, 0.045);
     this.geometries.push(shieldGeom);
     const shield = new THREE.Mesh(shieldGeom, shieldMat);
     shield.castShadow = true;
     this.shieldGroup.add(shield);
+    const fallbackShieldMeshes: THREE.Object3D[] = [shield];
+
+    // Carrega os modelos MeshCrafter3D (iron_longsword.glb + round_shield.glb)
+    void loadSwordTemplate()
+      .then((tpl) => {
+        if (this.disposed) return;
+        const swordModel = tpl.clone(true);
+        swordModel.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+        // Mapeia GLB Y-up (ponta em y=0, punho em y=0.845, fios em +-X) para o frame de weaponGroup
+        // (+Y = ponta da lâmina, origem no centro do punho, fios em +-Z)
+        const basis = new THREE.Matrix4().makeBasis(
+          new THREE.Vector3(0, 0, 1),
+          new THREE.Vector3(0, -1, 0),
+          new THREE.Vector3(1, 0, 0),
+        );
+        basis.setPosition(0, 0.845 * 1.08, 0);
+        swordModel.matrixAutoUpdate = false;
+        swordModel.matrix.copy(basis).scale(new THREE.Vector3(1.08, 1.08, 1.08));
+        for (const m of fallbackSwordMeshes) m.visible = false;
+        this.weaponGroup.add(swordModel);
+      })
+      .catch(() => {
+        // Mantém fallback box se indisponível
+      });
+
+    void loadShieldTemplate()
+      .then((tpl) => {
+        if (this.disposed) return;
+        const shieldModel = tpl.clone(true);
+        shieldModel.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+        // Mapeia GLB Y-up (centro em y=0.29, calota +Z, alça +X, tira -X) para shieldGroup
+        // (alça em +Y na mão esquerda, tira em -Y no antebraço, calota frontal em +Z)
+        shieldModel.rotation.set(0, 0, Math.PI * 0.5);
+        shieldModel.position.set(0.29, 0, 0);
+        for (const m of fallbackShieldMeshes) m.visible = false;
+        this.shieldGroup.add(shieldModel);
+      })
+      .catch(() => {
+        // Mantém fallback box se indisponível
+      });
 
     // Posição temporária no placeholder
     this.weaponGroup.position.set(-0.44, 1.06, 0.16);
@@ -260,7 +346,7 @@ export class BaseFighterRig {
         if (leftForeArm) {
           leftForeArm.getWorldScale(worldScale);
           const invL = worldScale.x > 0.0001 ? 1 / worldScale.x : 100;
-          this.shieldGroup.position.set(0, 0.16 * invL, -0.07 * invL);
+          this.shieldGroup.position.set(0, 0.14 * invL, -0.055 * invL);
           this.shieldGroup.rotation.set(0, Math.PI, 0);
           this.shieldGroup.scale.setScalar(invL);
           leftForeArm.add(this.shieldGroup);

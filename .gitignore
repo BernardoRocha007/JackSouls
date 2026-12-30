@@ -6,6 +6,9 @@ apps/web/src/wasm-pkg/
 assets/hollow_base/refs/base_meshes/
 assets/hollow_base/anims/
 assets/hollow_base/work/
+assets/*/work/
+assets/*/output/
+assets/*/refs/
 .DS_Store
 *.log
 .env

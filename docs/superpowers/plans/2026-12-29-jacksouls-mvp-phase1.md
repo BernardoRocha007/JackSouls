@@ -16,13 +16,12 @@
 
 ## Execution Progress Tracker (Resume Point)
 
-- **Last Completed Task:** Task 9 + **Hollow Base Rigado com 23 animações Mixamo (`hollow_rigged.glb`, `2.4 MB`) integrado com `AnimationMixer`, `SkeletonUtils` e sockets `RightHand`/`LeftHand`**
-- **Next Action:** Testar no navegador (`F` alterna Espada+Escudo vs. 2 Mãos sem escudo), ajustar rotação fina da espada/escudo se necessário ao vivo, e iniciar **Fase 2** (armas/armaduras modulares e tela de builds).
-- **Verified Evidence (2026-12-29):**
-  - `cargo test --workspace --release`: **21/21 passed** (`core-sim`: 16/16 em `0.16s`; `server` unit + benchmark 8 lutadores `< 2ms`: 3/3 em `0.11s`; `server` E2E 2 clientes WebSocket + `/health`: 1/1 em `0.08s`; `wasm-client` reconcile: 1/1 em `0.00s`).
-  - `pnpm --filter @jacksouls/web build:wasm`: `jacksouls_wasm_client_bg.wasm` gerado com **`604 KB`** (`wasm-opt` ativo).
-  - `pnpm --filter @jacksouls/web test`: **4/4 passed** (`RemoteInterpolator.test.ts` 2/2, `arenaParity.test.ts` 2/2).
-  - `pnpm --filter @jacksouls/web build`: `tsc --noEmit` limpo + `vite build` em `1.47s`.
+- **Last Completed Task:** Task 9 + **Hollow Base Rigado (25 animações Mixamo retargetadas A-pose + `BlockMove`), Frame Data Dark Souls 3 (60 Hz) e Equipamentos 3D MeshCrafter3D (`iron_longsword.glb` + `round_shield.glb`) integrados nos ossos `RightHand`/`LeftForeArm`**
+- **Next Action:** Testar no navegador via `pnpm dev` (`F` alterna Espada+Escudo vs. 2 Mãos sem escudo) e avançar na **Fase 2** (novas armas/armaduras modulares, UI de seleção de loadout e SFX).
+- **Verified Evidence (2026-12-30):**
+  - `cargo test --workspace --release`: **24/24 passed** (`core-sim`: 18/18 com testes de roll-cancel DS3 e terreno; `server`: 4/4 com fila FIFO `VecDeque<InputCmd>` e benchmark 8 lutadores `< 2ms`; E2E WebSocket: 1/1; `wasm-client`: 1/1).
+  - `MeshCrafter3D`: `iron_longsword.glb` (`7.996` tris, erro médio `0.05%`, `check.py: CLEAN`) e `round_shield.glb` (`9.988` tris, erro médio `0.16%`, `check.py: CLEAN`).
+  - `pnpm --filter @jacksouls/web test`: **4/4 passed**; `pnpm --filter @jacksouls/web build`: **0 erros** (`1.86s`).
 - **Rulings Logged:**
   - `rapier3d = "=0.22.0"`: `ColliderBuilder::trimesh()` retorna `ColliderBuilder` direto (sem `Result`).
   - `data/arenas.json`: spawns de `2v2` ordenados alternadamente (`team: 1, 2, 1, 2`) para balanceamento imediato quando 2 jogadores entram.

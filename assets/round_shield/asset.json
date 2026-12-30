@@ -1,0 +1,10 @@
+{
+  "name": "round_shield",
+  "main_view": "front",
+  "stands_on_ground": false,
+  "size": {"axis": "z", "meters": 0.58},
+  "views": {
+    "front": {"image": "refs/front.png", "yaw": 0},
+    "back":  {"image": "refs/back.png",  "yaw": 180}
+  }
+}
