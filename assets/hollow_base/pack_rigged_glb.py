@@ -16,7 +16,7 @@ BASE_FBX = SS / "hollow_base_for_mixamo.fbx"
 
 CLIPS = {
     # Com escudo (Sword & Shield)
-    "ss_Idle":         SS / "sword and shield idle.fbx",
+    "ss_Idle":         SS / "sword and shield idle (2).fbx",
     "ss_Move":         SS / "sword and shield run.fbx",
     "ss_AttackLight":  SS / "sword and shield slash.fbx",
     "ss_AttackLight2": SS / "sword and shield slash (2).fbx",
@@ -28,7 +28,7 @@ CLIPS = {
     "ss_Dead":         SS / "sword and shield death.fbx",
     "ss_Airborne":     SS / "sword and shield jump.fbx",
     # Sem escudo (2 mãos / Great Sword)
-    "gs_Idle":         GS / "great sword idle.fbx",
+    "gs_Idle":         GS / "great sword idle (5).fbx",
     "gs_Move":         GS / "great sword run.fbx",
     "gs_AttackLight":  GS / "great sword slash.fbx",
     "gs_AttackLight2": GS / "great sword slash (2).fbx",
@@ -45,20 +45,37 @@ CLIPS = {
 
 IN_PLACE_CLIPS = {"ss_Move", "gs_Move", "Roll", "ss_AttackLight", "ss_AttackLight2", "ss_AttackHeavy", "gs_AttackLight", "gs_AttackLight2", "gs_AttackHeavy"}
 
+TARGET_FPS = 60.0
 
-def strip_hips_xz(action):
-    """Remove deslocamento horizontal do osso Hips (mantendo altura vertical) para jogo In-Place."""
-    # No Blender 5.x, F-curves ficam em channelbags/layers ou action.fcurves (compat)
-    fcurves = []
+
+def get_action_fcurves(action):
+    """Compatibilidade Blender 4.x / 5.x (channelbags/layers)."""
     if hasattr(action, "fcurves") and action.fcurves:
-        fcurves = list(action.fcurves)
-    elif hasattr(action, "layers"):
+        return list(action.fcurves)
+    fcurves = []
+    if hasattr(action, "layers"):
         for layer in action.layers:
             for strip in getattr(layer, "strips", []):
                 for cb in getattr(strip, "channelbags", []):
                     fcurves.extend(list(cb.fcurves))
+    return fcurves
 
-    for fc in fcurves:
+
+def rescale_action_time(action, time_scale: float):
+    """Reescala os keyframes no tempo para compensar FBX 30fps vs 60fps."""
+    if abs(time_scale - 1.0) < 1e-4:
+        return
+    for fc in get_action_fcurves(action):
+        for kp in fc.keyframe_points:
+            kp.co[0] = (kp.co[0] - 1.0) * time_scale + 1.0
+            kp.handle_left[0] = (kp.handle_left[0] - 1.0) * time_scale + 1.0
+            kp.handle_right[0] = (kp.handle_right[0] - 1.0) * time_scale + 1.0
+        fc.update()
+
+
+def strip_hips_xz(action):
+    """Remove deslocamento horizontal do osso Hips (mantendo altura vertical) para jogo In-Place."""
+    for fc in get_action_fcurves(action):
         dp = fc.data_path
         if "Hips" in dp and dp.endswith(".location") and fc.array_index in (0, 2):
             if not fc.keyframe_points:
@@ -68,6 +85,7 @@ def strip_hips_xz(action):
                 kp.co[1] = base_val
                 kp.handle_left[1] = base_val
                 kp.handle_right[1] = base_val
+            fc.update()
 
 
 def main():
@@ -106,6 +124,10 @@ def main():
         before_actions = set(bpy.data.actions)
 
         bpy.ops.import_scene.fbx(filepath=str(fbx_path))
+        src_fps = float(bpy.context.scene.render.fps) / float(getattr(bpy.context.scene.render, "fps_base", 1.0) or 1.0)
+        if src_fps < 1.0:
+            src_fps = 30.0
+        time_scale = TARGET_FPS / src_fps
 
         new_objs = set(bpy.data.objects) - before_objs
         new_actions = list(set(bpy.data.actions) - before_actions)
@@ -115,6 +137,7 @@ def main():
             act = new_actions[0]
             act.name = clip_name
             act.use_fake_user = True
+            rescale_action_time(act, time_scale)
             if clip_name in IN_PLACE_CLIPS:
                 strip_hips_xz(act)
 
@@ -123,11 +146,17 @@ def main():
             start = int(act.frame_range[0])
             strip = track.strips.new(clip_name, start, act)
             strip.name = clip_name
+            dur_s = (act.frame_range[1] - act.frame_range[0]) / TARGET_FPS
+            print(f"PACKED {clip_name:16s} src_fps={src_fps:4.0f} scale={time_scale:.2f} dur={dur_s:.3f}s")
             imported_names.append(clip_name)
 
         # Remove objetos temporários do import (armature/mesh extra)
         for o in new_objs:
             bpy.data.objects.remove(o, do_unlink=True)
+
+    # Força FPS de exportação em 60 para todas as ações já normalizadas
+    bpy.context.scene.render.fps = int(TARGET_FPS)
+    bpy.context.scene.render.fps_base = 1.0
 
     # Remover ações extras órfãs
     for a in list(bpy.data.actions):

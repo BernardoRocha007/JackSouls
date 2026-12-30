@@ -187,7 +187,7 @@ impl Fighter {
             }
         }
 
-        if !self.grounded && self.state != ActionState::Airborne {
+        if !self.grounded && self.state != ActionState::Airborne && self.state != ActionState::Roll {
             self.enter_state(ActionState::Airborne);
             return;
         }
@@ -647,6 +647,17 @@ mod tests {
         f.tick_fsm(false);
         assert_eq!(f.state, ActionState::Airborne);
         assert_eq!(f.stamina, 100.0);
+    }
+
+    #[test]
+    fn roll_is_not_aborted_by_ungrounded_terrain_flicker() {
+        let mut f = Fighter::new(1, None, 0.0, 0.0, 0.0, 0.0);
+        f.queue_action(ActionInput::Roll);
+        f.tick_fsm(true);
+        assert_eq!(f.state, ActionState::Roll);
+        f.grounded = false;
+        f.tick_fsm(true);
+        assert_eq!(f.state, ActionState::Roll);
     }
 
     #[test]

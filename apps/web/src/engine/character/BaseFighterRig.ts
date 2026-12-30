@@ -106,6 +106,7 @@ export class BaseFighterRig {
   private actions = new Map<string, THREE.AnimationAction>();
   private activeActionKey: string | null = null;
   private stance: WeaponStance = 'sword_shield';
+  private weaponBaseScale = 1;
   private riggedReady = false;
   private disposed = false;
 
@@ -229,19 +230,27 @@ export class BaseFighterRig {
         this.placeholderGroup.visible = false;
         this.torso.add(clone);
 
-        // Prender espada e escudo nos ossos reais das mãos do Mixamo
+        // Prender espada e escudo nos ossos reais das mãos do Mixamo.
+        // O Armature exportado pelo FBX tem scale=0.01 (cm->m), então compensamos
+        // com 1/worldScale para que espada (1.15m) e escudo (0.46x0.62m) fiquem em tamanho real.
+        clone.updateMatrixWorld(true);
+        const worldScale = new THREE.Vector3();
         const rightHand = findHandBone(clone, 'Right');
         const leftHand = findHandBone(clone, 'Left');
         if (rightHand) {
-          this.weaponGroup.position.set(0.02, 0.08, 0.02);
+          rightHand.getWorldScale(worldScale);
+          const invR = worldScale.x > 0.0001 ? 1 / worldScale.x : 100;
+          this.weaponGroup.position.set(0.02 * invR, 0.08 * invR, 0.02 * invR);
           this.weaponGroup.rotation.set(Math.PI * 0.5, 0, 0);
-          this.weaponGroup.scale.setScalar(1.0);
+          this.weaponBaseScale = invR;
           rightHand.add(this.weaponGroup);
         }
         if (leftHand) {
-          this.shieldGroup.position.set(0.06, 0.08, 0.06);
+          leftHand.getWorldScale(worldScale);
+          const invL = worldScale.x > 0.0001 ? 1 / worldScale.x : 100;
+          this.shieldGroup.position.set(0.05 * invL, 0.08 * invL, 0.05 * invL);
           this.shieldGroup.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
-          this.shieldGroup.scale.setScalar(1.0);
+          this.shieldGroup.scale.setScalar(invL);
           leftHand.add(this.shieldGroup);
         }
 
@@ -278,7 +287,12 @@ export class BaseFighterRig {
   private applyStanceVisibility(): void {
     const isTwoHand = this.stance === 'great_sword';
     this.shieldGroup.visible = !isTwoHand;
-    this.weaponGroup.scale.set(isTwoHand ? 1.35 : 1.0, isTwoHand ? 1.32 : 1.0, isTwoHand ? 1.35 : 1.0);
+    const s = this.weaponBaseScale;
+    this.weaponGroup.scale.set(
+      (isTwoHand ? 1.35 : 1.0) * s,
+      (isTwoHand ? 1.32 : 1.0) * s,
+      (isTwoHand ? 1.35 : 1.0) * s,
+    );
   }
 
   public setHpRatio(ratio: number, camera: THREE.Camera): void {
@@ -321,18 +335,22 @@ export class BaseFighterRig {
     const targetSec = TARGET_DURATION_SEC[state];
     const clipDur = next.getClip().duration;
     if (targetSec && clipDur > 0.05) {
-      next.timeScale = Math.min(2.6, Math.max(0.5, clipDur / targetSec));
+      next.timeScale = Math.min(4.0, Math.max(0.5, clipDur / targetSec));
+    } else if (state === 'Idle') {
+      // Respiração/movimento calmo de idle (~10s por ciclo completo)
+      next.timeScale = 0.72;
     } else {
       next.timeScale = 1.0;
     }
 
+    const fadeSec = isLoop ? 0.14 : 0.05;
     next.reset();
     if (!isLoop && stateTick > 0) {
-      next.time = Math.min(clipDur * 0.9, (stateTick / 60) * next.timeScale);
+      next.time = Math.min(clipDur * 0.92, (stateTick / 60) * next.timeScale);
     }
-    next.fadeIn(0.11).play();
+    next.fadeIn(fadeSec).play();
     if (prev && prev !== next) {
-      prev.fadeOut(0.11);
+      prev.fadeOut(fadeSec);
     }
     this.activeActionKey = key;
   }
