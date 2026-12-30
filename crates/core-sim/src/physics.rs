@@ -90,14 +90,16 @@ impl ArenaPhysics {
         query_pipeline.update(&collider_set);
 
         let mut controller = KinematicCharacterController::default();
+        controller.offset = CharacterLength::Absolute(0.02);
+        controller.slide = true;
         controller.autostep = Some(CharacterAutostep {
-            max_height: CharacterLength::Absolute(0.5),
-            min_width: CharacterLength::Absolute(0.25),
+            max_height: CharacterLength::Absolute(0.55),
+            min_width: CharacterLength::Absolute(0.08),
             include_dynamic_bodies: false,
         });
-        controller.max_slope_climb_angle = 48.0_f32.to_radians();
-        controller.min_slope_slide_angle = 52.0_f32.to_radians();
-        controller.snap_to_ground = Some(CharacterLength::Absolute(0.35));
+        controller.max_slope_climb_angle = 50.0_f32.to_radians();
+        controller.min_slope_slide_angle = 55.0_f32.to_radians();
+        controller.snap_to_ground = Some(CharacterLength::Absolute(0.45));
 
         Self {
             collider_set,
@@ -150,12 +152,14 @@ fn build_ramp_trimesh(start: [f32; 3], end: [f32; 3], width: f32) -> Option<Coll
     let px = -dir_z / len * (width * 0.5);
     let pz = dir_x / len * (width * 0.5);
 
-    let p0 = Point3::new(start[0] - px, start[1], start[2] - pz);
-    let p1 = Point3::new(start[0] + px, start[1], start[2] + pz);
+    // Rebaixa levemente a base de entrada da rampa (-0.05) para eliminar micro-degrau na junção com o piso
+    let start_y = start[1] - 0.05;
+    let p0 = Point3::new(start[0] - px, start_y, start[2] - pz);
+    let p1 = Point3::new(start[0] + px, start_y, start[2] + pz);
     let p2 = Point3::new(end[0] + px, end[1], end[2] + pz);
     let p3 = Point3::new(end[0] - px, end[1], end[2] - pz);
-    let p4 = Point3::new(end[0] + px, start[1], end[2] + pz);
-    let p5 = Point3::new(end[0] - px, start[1], end[2] - pz);
+    let p4 = Point3::new(end[0] + px, start_y, end[2] + pz);
+    let p5 = Point3::new(end[0] - px, start_y, end[2] - pz);
 
     let vertices = vec![p0, p1, p2, p3, p4, p5];
     let indices = vec![

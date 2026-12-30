@@ -32,7 +32,7 @@
     { "id": "south_terrace", "kind": "box", "pos": [0, 1.1, 18.5], "size": [16, 2.2, 8], "role": "elevated" },
     { "id": "east_overlook", "kind": "box", "pos": [18.5, 1.25, 0], "size": [8, 2.5, 14], "role": "elevated" },
     { "id": "west_ruin_ledge", "kind": "box", "pos": [-18.5, 0.85, 0], "size": [8, 1.7, 14], "role": "elevated" },
-    { "id": "central_dais", "kind": "box", "pos": [0, 0.22, 0], "size": [8.5, 0.44, 8.5], "role": "dais" }
+    { "id": "central_dais", "kind": "box", "pos": [0, 0.13, 0], "size": [8.5, 0.26, 8.5], "role": "dais" }
   ],
   "ramps": [
     { "id": "north_ramp_west", "start": [-5.5, 0, -9.5], "end": [-5.5, 3.4, -14.2], "width": 4.2, "steep": true },
@@ -60,10 +60,10 @@
     { "pos": [0, 2.2, 22.0], "width": 6.4, "height": 5.2, "yaw": 0.0 }
   ],
   "braziers": [
-    { "pos": [-4.4, 0.44, -4.4], "intensity": 18, "distance": 16 },
-    { "pos": [4.4, 0.44, -4.4], "intensity": 18, "distance": 16 },
-    { "pos": [-4.4, 0.44, 4.4], "intensity": 18, "distance": 16 },
-    { "pos": [4.4, 0.44, 4.4], "intensity": 18, "distance": 16 },
+    { "pos": [-4.4, 0.26, -4.4], "intensity": 18, "distance": 16 },
+    { "pos": [4.4, 0.26, -4.4], "intensity": 18, "distance": 16 },
+    { "pos": [-4.4, 0.26, 4.4], "intensity": 18, "distance": 16 },
+    { "pos": [4.4, 0.26, 4.4], "intensity": 18, "distance": 16 },
     { "pos": [0, 3.4, -20.5], "intensity": 28, "distance": 24 },
     { "pos": [0, 2.2, 20.5], "intensity": 22, "distance": 20 }
   ]

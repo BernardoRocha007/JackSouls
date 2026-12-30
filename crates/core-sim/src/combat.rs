@@ -96,6 +96,7 @@ impl Fighter {
             state: self.state,
             state_tick: self.state_tick,
             grounded: self.grounded,
+            blocking_held: self.blocking_held,
         }
     }
 
@@ -114,6 +115,8 @@ impl Fighter {
         self.state = snap.state;
         self.state_tick = snap.state_tick;
         self.grounded = snap.grounded;
+        self.blocking_held = snap.blocking_held;
+        self.buffered_action = None;
     }
 
     pub fn is_invulnerable(&self) -> bool {

@@ -1,8 +1,15 @@
-"""Empacota o personagem riggado do Mixamo + 23 animações (Sword&Shield + GreatSword + Roll)
-em um único `/home/dtgi/Projetos/JackSouls/apps/web/public/models/hollow_rigged.glb`.
-Trava root motion horizontal (X/Y no Blender) do osso Hips para sincronizar com o rapier3d.
+"""Empacota o personagem riggado do Mixamo (A-pose) + 25 animações retargetadas
+(Sword&Shield + GreatSword + BlockMove + Roll) em
+`/home/dtgi/Projetos/JackSouls/apps/web/public/models/hollow_rigged.glb`.
+
+Resolve 3 problemas críticos do Mixamo Pack:
+1. Packs 'Without Skin' vêm em T-pose, enquanto o personagem base está em A-pose (~63° nos braços).
+   Cada frame é retargetado exatamente de T-pose -> A-pose preservando a torção original da malha.
+2. Normaliza FPS (packs 30fps -> 60fps; Roll 60fps -> 60fps) para velocidade real.
+3. Sintetiza `ss_BlockMove` e `gs_BlockMove` combinando pernas de `walk` + tronco/braços de `block`.
 """
 import pathlib
+import mathutils
 import bpy
 
 ROOT = pathlib.Path("/home/dtgi/Projetos/JackSouls/assets/hollow_base")
@@ -13,6 +20,7 @@ OUT_GLB = pathlib.Path("/home/dtgi/Projetos/JackSouls/apps/web/public/models/hol
 OUT_BLEND = ROOT / "output/hollow_rigged.blend"
 
 BASE_FBX = SS / "hollow_base_for_mixamo.fbx"
+TARGET_FPS = 60.0
 
 CLIPS = {
     # Com escudo (Sword & Shield)
@@ -39,53 +47,256 @@ CLIPS = {
     "gs_Parried":      GS / "great sword impact (2).fbx",
     "gs_Dead":         GS / "two handed sword death.fbx",
     "gs_Airborne":     GS / "great sword jump.fbx",
-    # Compartilhado
+    # Compartilhado (já baixado With Skin em A-pose @ 60fps)
     "Roll":            ROLLS / "Sprinting Forward Roll.fbx",
 }
 
-IN_PLACE_CLIPS = {"ss_Move", "gs_Move", "Roll", "ss_AttackLight", "ss_AttackLight2", "ss_AttackHeavy", "gs_AttackLight", "gs_AttackLight2", "gs_AttackHeavy"}
+# Clipes compostos: pernas de walk + tronco/braços de block
+COMPOSITE_CLIPS = {
+    "ss_BlockMove": (SS / "sword and shield walk.fbx", SS / "sword and shield block idle.fbx"),
+    "gs_BlockMove": (GS / "great sword walk.fbx",      GS / "great sword blocking.fbx"),
+}
 
-TARGET_FPS = 60.0
+IN_PLACE_CLIPS = {
+    "ss_Move", "gs_Move", "ss_BlockMove", "gs_BlockMove", "Roll",
+    "ss_AttackLight", "ss_AttackLight2", "ss_AttackHeavy",
+    "gs_AttackLight", "gs_AttackLight2", "gs_AttackHeavy",
+}
 
-
-def get_action_fcurves(action):
-    """Compatibilidade Blender 4.x / 5.x (channelbags/layers)."""
-    if hasattr(action, "fcurves") and action.fcurves:
-        return list(action.fcurves)
-    fcurves = []
-    if hasattr(action, "layers"):
-        for layer in action.layers:
-            for strip in getattr(layer, "strips", []):
-                for cb in getattr(strip, "channelbags", []):
-                    fcurves.extend(list(cb.fcurves))
-    return fcurves
-
-
-def rescale_action_time(action, time_scale: float):
-    """Reescala os keyframes no tempo para compensar FBX 30fps vs 60fps."""
-    if abs(time_scale - 1.0) < 1e-4:
-        return
-    for fc in get_action_fcurves(action):
-        for kp in fc.keyframe_points:
-            kp.co[0] = (kp.co[0] - 1.0) * time_scale + 1.0
-            kp.handle_left[0] = (kp.handle_left[0] - 1.0) * time_scale + 1.0
-            kp.handle_right[0] = (kp.handle_right[0] - 1.0) * time_scale + 1.0
-        fc.update()
+LOWER_BODY_BONES = {
+    "mixamorig:Hips",
+    "mixamorig:LeftUpLeg", "mixamorig:LeftLeg", "mixamorig:LeftFoot", "mixamorig:LeftToeBase",
+    "mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot", "mixamorig:RightToeBase",
+}
 
 
-def strip_hips_xz(action):
-    """Remove deslocamento horizontal do osso Hips (mantendo altura vertical) para jogo In-Place."""
-    for fc in get_action_fcurves(action):
-        dp = fc.data_path
-        if "Hips" in dp and dp.endswith(".location") and fc.array_index in (0, 2):
-            if not fc.keyframe_points:
-                continue
-            base_val = fc.keyframe_points[0].co[1]
-            for kp in fc.keyframe_points:
-                kp.co[1] = base_val
-                kp.handle_left[1] = base_val
-                kp.handle_right[1] = base_val
-            fc.update()
+def compute_rest_corrections(arm_src, arm_dst):
+    """Pré-calcula a matriz de alinhamento shortest-arc (T-pose -> A-pose) por osso."""
+    corr = {}
+    for b_dst in arm_dst.data.bones:
+        name = b_dst.name
+        if name not in arm_src.data.bones:
+            continue
+        Rd_rest = b_dst.matrix_local.to_3x3()
+        Rs_rest = arm_src.data.bones[name].matrix_local.to_3x3()
+        yd = (Rd_rest @ mathutils.Vector((0.0, 1.0, 0.0))).normalized()
+        ys = (Rs_rest @ mathutils.Vector((0.0, 1.0, 0.0))).normalized()
+        Q_align = yd.rotation_difference(ys).to_matrix()
+        # R_target = Rs_pose @ (Rs_rest^-1 @ Q_align @ Rd_rest)
+        corr[name] = Rs_rest.inverted() @ Q_align @ Rd_rest
+    return corr
+
+
+def needs_retarget(arm_src, arm_dst) -> bool:
+    """Detecta se o FBX importado tem rest pose diferente (T-pose vs A-pose)."""
+    bname = "mixamorig:LeftArm"
+    if bname not in arm_src.data.bones or bname not in arm_dst.data.bones:
+        return False
+    yd = (arm_dst.data.bones[bname].matrix_local.to_3x3() @ mathutils.Vector((0.0, 1.0, 0.0))).normalized()
+    ys = (arm_src.data.bones[bname].matrix_local.to_3x3() @ mathutils.Vector((0.0, 1.0, 0.0))).normalized()
+    return yd.angle(ys) > 0.08  # > ~4.5 graus
+
+
+def bind_action_slot(arm, act):
+    """Vincula Action e ActionSlot corretamente no Blender 5.x."""
+    if not arm.animation_data:
+        arm.animation_data_create()
+    arm.animation_data.action = act
+    if hasattr(act, "slots") and act.slots:
+        arm.animation_data.action_slot = act.slots[0]
+
+
+def sample_armature_pose(arm_src, arm_dst, corr):
+    """Retorna (dict[bone_name -> armature-space 3x3 target], hips_local_loc)."""
+    R_target_map = {}
+    for b_dst in arm_dst.data.bones:
+        name = b_dst.name
+        if name not in corr or name not in arm_src.pose.bones:
+            continue
+        Rs_pose = arm_src.pose.bones[name].matrix.to_3x3()
+        R_target_map[name] = Rs_pose @ corr[name]
+
+    hips_loc = None
+    if "mixamorig:Hips" in arm_src.pose.bones:
+        hips_loc = arm_src.pose.bones["mixamorig:Hips"].location.copy()
+    return R_target_map, hips_loc
+
+
+def apply_target_rotations_and_keyframe(arm_dst, R_target_map, hips_loc, frame_out: int, hips_base_xz, in_place: bool):
+    """Converte matrizes-alvo em rotações locais dos pose bones de arm_dst e grava keyframes."""
+    prev_quats = {}
+    for b_dst in arm_dst.data.bones:
+        name = b_dst.name
+        if name not in R_target_map:
+            continue
+        pb_dst = arm_dst.pose.bones[name]
+        Rd_rest = b_dst.matrix_local.to_3x3()
+        R_target = R_target_map[name]
+
+        if b_dst.parent and b_dst.parent.name in R_target_map:
+            R_parent_pose = R_target_map[b_dst.parent.name]
+            R_parent_rest = b_dst.parent.matrix_local.to_3x3()
+            R_rel_rest = R_parent_rest.inverted() @ Rd_rest
+            R_local = (R_parent_pose @ R_rel_rest).inverted() @ R_target
+        else:
+            R_local = Rd_rest.inverted() @ R_target
+
+        q = R_local.to_quaternion()
+        # Evita flip de sinal de quaternion entre frames consecutivos (double-cover)
+        old_q = pb_dst.rotation_quaternion
+        if q.dot(old_q) < 0.0:
+            q = -q
+        pb_dst.rotation_mode = "QUATERNION"
+        pb_dst.rotation_quaternion = q
+        pb_dst.keyframe_insert(data_path="rotation_quaternion", frame=frame_out)
+
+    if hips_loc is not None and "mixamorig:Hips" in arm_dst.pose.bones:
+        pb_hips = arm_dst.pose.bones["mixamorig:Hips"]
+        loc = hips_loc.copy()
+        if in_place and hips_base_xz is not None:
+            loc.x = hips_base_xz[0]
+            loc.z = hips_base_xz[1]
+        pb_hips.location = loc
+        pb_hips.keyframe_insert(data_path="location", frame=frame_out)
+
+
+def import_temp_fbx(fbx_path: pathlib.Path):
+    before_objs = set(bpy.data.objects)
+    before_actions = set(bpy.data.actions)
+    bpy.ops.import_scene.fbx(filepath=str(fbx_path))
+    src_fps = float(bpy.context.scene.render.fps) / float(getattr(bpy.context.scene.render, "fps_base", 1.0) or 1.0)
+    if src_fps < 1.0:
+        src_fps = 30.0
+    new_objs = set(bpy.data.objects) - before_objs
+    new_actions = list(set(bpy.data.actions) - before_actions)
+    arm_src = next((o for o in new_objs if o.type == "ARMATURE"), None)
+    act_src = new_actions[0] if new_actions else None
+    return arm_src, act_src, src_fps, new_objs, new_actions
+
+
+def cleanup_temp(objs, actions):
+    for o in objs:
+        if o.name in bpy.data.objects:
+            bpy.data.objects.remove(o, do_unlink=True)
+    for a in actions:
+        if a.name in bpy.data.actions:
+            bpy.data.actions.remove(a)
+
+
+def reset_pose(arm):
+    for pb in arm.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+        pb.scale = (1.0, 1.0, 1.0)
+
+
+def bake_single_clip(arm_dst, clip_name: str, fbx_path: pathlib.Path):
+    arm_src, act_src, src_fps, new_objs, new_actions = import_temp_fbx(fbx_path)
+    if arm_src is None or act_src is None:
+        print(f"WARN missing armature/action in {fbx_path.name}")
+        cleanup_temp(new_objs, new_actions)
+        return None
+
+    bind_action_slot(arm_src, act_src)
+    f_start = int(round(act_src.frame_range[0]))
+    f_end = int(round(act_src.frame_range[1]))
+    step_scale = TARGET_FPS / src_fps
+    retarget = needs_retarget(arm_src, arm_dst)
+    corr = compute_rest_corrections(arm_src, arm_dst)
+    in_place = clip_name in IN_PLACE_CLIPS
+
+    # Criar nova action limpa para arm_dst
+    new_act = bpy.data.actions.new(name=clip_name)
+    new_act.use_fake_user = True
+    reset_pose(arm_dst)
+    arm_dst.animation_data.use_nla = False
+    arm_dst.animation_data.action = new_act
+
+    scene = bpy.context.scene
+    hips_base_xz = None
+    # Amostrar em cada frame fonte e gravar no frame normalizado para 60fps
+    for f in range(f_start, f_end + 1):
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        R_map, hips_loc = sample_armature_pose(arm_src, arm_dst, corr)
+        if hips_base_xz is None and hips_loc is not None:
+            hips_base_xz = (hips_loc.x, hips_loc.z)
+        frame_out = int(round((f - f_start) * step_scale)) + 1
+        apply_target_rotations_and_keyframe(arm_dst, R_map, hips_loc, frame_out, hips_base_xz, in_place)
+
+    dur_s = (new_act.frame_range[1] - new_act.frame_range[0]) / TARGET_FPS
+    print(f"PACKED {clip_name:16s} src_fps={src_fps:4.0f} retarget={str(retarget):5s} dur={dur_s:.3f}s")
+
+    arm_dst.animation_data.action = None
+    cleanup_temp(new_objs, new_actions)
+    return new_act
+
+
+def bake_composite_block_walk(arm_dst, clip_name: str, walk_fbx: pathlib.Path, block_fbx: pathlib.Path):
+    """Combina pernas de `walk_fbx` com tronco/braços de `block_fbx` (ambos retargetados)."""
+    arm_w, act_w, fps_w, objs_w, acts_w = import_temp_fbx(walk_fbx)
+    arm_b, act_b, fps_b, objs_b, acts_b = import_temp_fbx(block_fbx)
+    if not (arm_w and act_w and arm_b and act_b):
+        print(f"WARN missing composite sources for {clip_name}")
+        cleanup_temp(objs_w | objs_b, acts_w + acts_b)
+        return None
+
+    bind_action_slot(arm_w, act_w)
+    bind_action_slot(arm_b, act_b)
+    corr_w = compute_rest_corrections(arm_w, arm_dst)
+    corr_b = compute_rest_corrections(arm_b, arm_dst)
+
+    w_start = int(round(act_w.frame_range[0]))
+    w_end = int(round(act_w.frame_range[1]))
+    b_start = int(round(act_b.frame_range[0]))
+    b_end = int(round(act_b.frame_range[1]))
+    b_len = max(1, b_end - b_start)
+    step_scale = TARGET_FPS / fps_w
+
+    new_act = bpy.data.actions.new(name=clip_name)
+    new_act.use_fake_user = True
+    reset_pose(arm_dst)
+    arm_dst.animation_data.use_nla = False
+    arm_dst.animation_data.action = new_act
+
+    scene = bpy.context.scene
+    hips_base_xz = None
+    for f in range(w_start, w_end + 1):
+        # 1) Amostra parte inferior (pernas + Hips) do walk
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        R_walk, hips_loc = sample_armature_pose(arm_w, arm_dst, corr_w)
+        if hips_base_xz is None and hips_loc is not None:
+            hips_base_xz = (hips_loc.x, hips_loc.z)
+
+        # 2) Amostra parte superior (tronco + braços em guarda) do block
+        bf = b_start + ((f - w_start) % b_len)
+        scene.frame_set(bf)
+        bpy.context.view_layer.update()
+        R_block, _ = sample_armature_pose(arm_b, arm_dst, corr_b)
+
+        # Combina: pernas do walk + tronco/braços do block (compensando giro de Hips do block -> walk)
+        R_merged = {}
+        hips_delta = R_walk["mixamorig:Hips"] @ R_block["mixamorig:Hips"].inverted()
+        for b in arm_dst.data.bones:
+            name = b.name
+            if name in LOWER_BODY_BONES:
+                if name in R_walk:
+                    R_merged[name] = R_walk[name]
+            else:
+                if name in R_block:
+                    R_merged[name] = hips_delta @ R_block[name]
+
+        frame_out = int(round((f - w_start) * step_scale)) + 1
+        apply_target_rotations_and_keyframe(arm_dst, R_merged, hips_loc, frame_out, hips_base_xz, True)
+
+    dur_s = (new_act.frame_range[1] - new_act.frame_range[0]) / TARGET_FPS
+    print(f"PACKED {clip_name:16s} composite walk+block dur={dur_s:.3f}s")
+
+    arm_dst.animation_data.action = None
+    cleanup_temp(objs_w | objs_b, acts_w + acts_b)
+    return new_act
 
 
 def main():
@@ -97,7 +308,6 @@ def main():
     if arm is None:
         raise RuntimeError("No armature found in base Mixamo FBX!")
 
-    # Limpar action inicial da T-pose
     arm.animation_data_clear()
     for a in list(bpy.data.actions):
         bpy.data.actions.remove(a)
@@ -108,60 +318,36 @@ def main():
             img.scale(1024, 1024)
             img.pack()
 
-    # Verificar nomes dos ossos de mão
-    hand_bones = [b.name for b in arm.data.bones if "Hand" in b.name]
-    print(f"ARMATURE: {arm.name}, bones={len(arm.data.bones)}, hand_bones={hand_bones[:6]}")
-
-    # Garantir animation_data e NLA tracks
     arm.animation_data_create()
-    imported_names = []
+    baked_actions = []
 
     for clip_name, fbx_path in CLIPS.items():
         if not fbx_path.exists():
             print(f"SKIP missing: {fbx_path}")
             continue
-        before_objs = set(bpy.data.objects)
-        before_actions = set(bpy.data.actions)
+        act = bake_single_clip(arm, clip_name, fbx_path)
+        if act:
+            baked_actions.append(act)
 
-        bpy.ops.import_scene.fbx(filepath=str(fbx_path))
-        src_fps = float(bpy.context.scene.render.fps) / float(getattr(bpy.context.scene.render, "fps_base", 1.0) or 1.0)
-        if src_fps < 1.0:
-            src_fps = 30.0
-        time_scale = TARGET_FPS / src_fps
+    for clip_name, (walk_fbx, block_fbx) in COMPOSITE_CLIPS.items():
+        if walk_fbx.exists() and block_fbx.exists():
+            act = bake_composite_block_walk(arm, clip_name, walk_fbx, block_fbx)
+            if act:
+                baked_actions.append(act)
 
-        new_objs = set(bpy.data.objects) - before_objs
-        new_actions = list(set(bpy.data.actions) - before_actions)
-        if not new_actions:
-            print(f"WARN no action in {fbx_path.name}")
-        else:
-            act = new_actions[0]
-            act.name = clip_name
-            act.use_fake_user = True
-            rescale_action_time(act, time_scale)
-            if clip_name in IN_PLACE_CLIPS:
-                strip_hips_xz(act)
+    # Empilhar todas as ações como NLA tracks para o exportador glTF
+    arm.animation_data.action = None
+    arm.animation_data.use_nla = True
+    for act in baked_actions:
+        track = arm.animation_data.nla_tracks.new()
+        track.name = act.name
+        start = int(act.frame_range[0])
+        strip = track.strips.new(act.name, start, act)
+        strip.name = act.name
 
-            track = arm.animation_data.nla_tracks.new()
-            track.name = clip_name
-            start = int(act.frame_range[0])
-            strip = track.strips.new(clip_name, start, act)
-            strip.name = clip_name
-            dur_s = (act.frame_range[1] - act.frame_range[0]) / TARGET_FPS
-            print(f"PACKED {clip_name:16s} src_fps={src_fps:4.0f} scale={time_scale:.2f} dur={dur_s:.3f}s")
-            imported_names.append(clip_name)
-
-        # Remove objetos temporários do import (armature/mesh extra)
-        for o in new_objs:
-            bpy.data.objects.remove(o, do_unlink=True)
-
-    # Força FPS de exportação em 60 para todas as ações já normalizadas
+    # Força FPS 60 na cena
     bpy.context.scene.render.fps = int(TARGET_FPS)
     bpy.context.scene.render.fps_base = 1.0
-
-    # Remover ações extras órfãs
-    for a in list(bpy.data.actions):
-        if a.name not in imported_names:
-            bpy.data.actions.remove(a)
 
     # Selecionar armature + meshes para exportação limpa
     bpy.ops.object.select_all(action="DESELECT")
@@ -187,7 +373,7 @@ def main():
         export_image_quality=85,
         export_optimize_animation_size=True,
     )
-    print(f"EXPORTED {len(imported_names)} clips -> {OUT_GLB}")
+    print(f"EXPORTED {len(baked_actions)} clips -> {OUT_GLB}")
 
 
 if __name__ == "__main__":

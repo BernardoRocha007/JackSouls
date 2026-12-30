@@ -115,8 +115,14 @@ dummyRig.root.rotation.y = -Math.PI * 0.5;
 scene.add(dummyRig.root);
 
 const keys = new Set<string>();
-let queuedActionCode = 0; // 0=None, 1=Light, 2=Heavy, 3=Roll, 4=BlockStart, 5=BlockEnd, 6=Parry
+const actionQueue: number[] = []; // 1=Light, 2=Heavy, 3=Roll, 4=BlockStart, 5=BlockEnd, 6=Parry
 let blockingHeld = false;
+
+function pushAction(code: number): void {
+  if (actionQueue.length < 4) {
+    actionQueue.push(code);
+  }
+}
 
 modeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -134,11 +140,11 @@ window.addEventListener('keydown', (e) => {
     tpCam.toggleLockOn(session.localFighter.x, session.localFighter.z, gatherLockCandidates());
   } else if (code === 'Space') {
     e.preventDefault();
-    queuedActionCode = 3;
+    pushAction(3);
   } else if (code === 'KeyE') {
-    queuedActionCode = 2;
+    pushAction(2);
   } else if (code === 'KeyQ') {
-    queuedActionCode = 6;
+    pushAction(6);
   } else if (code === 'KeyF') {
     const next = playerRig.getStance() === 'sword_shield' ? 'great_sword' : 'sword_shield';
     playerRig.setStance(next);
@@ -148,25 +154,35 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
+window.addEventListener('blur', () => {
+  keys.clear();
+  if (blockingHeld) {
+    blockingHeld = false;
+    pushAction(5);
+  }
+});
+
 renderer.domElement.addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== renderer.domElement && e.button === 0) {
     renderer.domElement.requestPointerLock?.();
   }
   if (e.button === 0) {
-    queuedActionCode = e.shiftKey ? 2 : 1;
+    pushAction(e.shiftKey ? 2 : 1);
   } else if (e.button === 1) {
     e.preventDefault();
     tpCam.toggleLockOn(session.localFighter.x, session.localFighter.z, gatherLockCandidates());
   } else if (e.button === 2) {
-    blockingHeld = true;
-    queuedActionCode = 4;
+    if (!blockingHeld) {
+      blockingHeld = true;
+      pushAction(4);
+    }
   }
 });
 
 window.addEventListener('mouseup', (e) => {
   if (e.button === 2 && blockingHeld) {
     blockingHeld = false;
-    queuedActionCode = 5;
+    pushAction(5);
   }
 });
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -313,8 +329,18 @@ let lastHudHp = -1;
 let lastHudSt = -1;
 let lastHudState = '';
 let lastPerfText = '';
+let visualPosInit = false;
+const visualLocalPos = new THREE.Vector3();
+let visualLocalYaw = Math.PI * 0.5;
+const remotePrevPos = new Map<number, { x: number; z: number }>();
 
 void session.connect(0);
+
+function shortAngleLerp(from: number, to: number, alpha: number): number {
+  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return from + diff * alpha;
+}
 
 function animate(nowMs: number): void {
   requestAnimationFrame(animate);
@@ -362,8 +388,7 @@ function animate(nowMs: number): void {
       desiredYaw = Math.atan2(wx, wz);
     }
 
-    const act = queuedActionCode;
-    queuedActionCode = 0;
+    const act = actionQueue.shift() ?? 0;
 
     if (
       !session.stepInput(
@@ -378,12 +403,32 @@ function animate(nowMs: number): void {
     }
   }
 
-  // Atualiza jogador local (congela animação durante hitstop para peso de impacto)
+  // Suavização visual do jogador local para eliminar micro-stutter de 60Hz/reconciliação
   const lf = session.localFighter;
-  playerRig.root.position.set(lf.x, lf.y, lf.z);
-  playerRig.root.rotation.y = lf.yaw;
+  const dxv = lf.x - visualLocalPos.x;
+  const dyv = lf.y - visualLocalPos.y;
+  const dzv = lf.z - visualLocalPos.z;
+  if (!visualPosInit || dxv * dxv + dyv * dyv + dzv * dzv > 16) {
+    visualLocalPos.set(lf.x, lf.y, lf.z);
+    visualLocalYaw = lf.yaw;
+    visualPosInit = true;
+  } else {
+    const smoothPosAlpha = 1 - Math.exp(-26 * dt);
+    const smoothYAlpha = 1 - Math.exp(-20 * dt);
+    const smoothYawAlpha = 1 - Math.exp(-22 * dt);
+    visualLocalPos.x += dxv * smoothPosAlpha;
+    visualLocalPos.y += dyv * smoothYAlpha;
+    visualLocalPos.z += dzv * smoothPosAlpha;
+    visualLocalYaw = shortAngleLerp(visualLocalYaw, lf.yaw, smoothYawAlpha);
+  }
+
+  const localIsMoving =
+    keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD');
+
+  playerRig.root.position.copy(visualLocalPos);
+  playerRig.root.rotation.y = visualLocalYaw;
   if (!feedback.isHitstopActive()) {
-    playerRig.applyPose(lf.state, lf.stateTick);
+    playerRig.applyPose(lf.state, lf.stateTick, localIsMoving);
     playerRig.update(dt);
   }
 
@@ -399,6 +444,7 @@ function animate(nowMs: number): void {
         scene.remove(rig.root);
         rig.dispose();
         remoteRigs.delete(id);
+        remotePrevPos.delete(id);
       }
     }
     for (const [id, rf] of sampled) {
@@ -408,30 +454,35 @@ function animate(nowMs: number): void {
         scene.add(rig.root);
         remoteRigs.set(id, rig);
       }
+      const prev = remotePrevPos.get(id);
+      const remoteMoving = prev ? Math.hypot(rf.x - prev.x, rf.z - prev.z) > 0.005 : false;
+      remotePrevPos.set(id, { x: rf.x, z: rf.z });
+
       rig.root.position.set(rf.x, rf.y, rf.z);
       rig.root.rotation.y = rf.yaw;
       rig.setHpRatio(rf.hp / Math.max(1, rf.maxHp), camera);
       if (!feedback.isHitstopActive()) {
-        rig.applyPose(rf.state as VisualCombatState, rf.stateTick);
+        rig.applyPose(rf.state as VisualCombatState, rf.stateTick, remoteMoving);
         rig.update(dt);
       }
     }
   } else {
     dummyRig.root.visible = true;
     dummyRig.setHpRatio(1, camera);
-    dummyRig.applyPose('Idle', 0);
+    dummyRig.applyPose('Idle', 0, false);
     dummyRig.update(dt);
     totalFighters = 2;
   }
 
   tpCam.update(
     camera,
-    lf.x,
-    lf.y,
-    lf.z,
+    visualLocalPos.x,
+    visualLocalPos.y,
+    visualLocalPos.z,
     lockTarget,
     arena.sampleHeight,
     feedback.shakeOffset,
+    dt,
   );
 
   // Dirty-checking no HUD

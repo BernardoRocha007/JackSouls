@@ -9,8 +9,8 @@ export interface LockCandidate {
 }
 
 /**
- * Agente Vektor — Câmera em terceira pessoa com PointerLock, Lock-On inteligente
- * e proteção contra clipping em rampas e plataformas.
+ * Agente Vektor — Câmera em terceira pessoa com PointerLock, Lock-On inteligente,
+ * suavização independente de framerate (zero trepidação) e proteção contra clipping.
  */
 export class ThirdPersonCamera {
   public yaw = 0;
@@ -18,7 +18,9 @@ export class ThirdPersonCamera {
   public lockTargetId: number | null = null;
 
   private readonly targetVec = new THREE.Vector3();
+  private readonly smoothTargetVec = new THREE.Vector3();
   private readonly desiredVec = new THREE.Vector3();
+  private initialized = false;
 
   public handleMouseMove(dx: number, dy: number): void {
     if (this.lockTargetId !== null) return;
@@ -61,12 +63,18 @@ export class ThirdPersonCamera {
     lockTarget: LockCandidate | null,
     sampleHeight: (x: number, z: number) => number,
     shakeOffset: THREE.Vector3,
+    dt = 1 / 60,
   ): void {
+    const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
+    const yawAlpha = 1 - Math.exp(-10 * clampedDt);
+    const posAlpha = 1 - Math.exp(-14 * clampedDt);
+    const targetAlpha = 1 - Math.exp(-18 * clampedDt);
+
     if (lockTarget && lockTarget.hp > 0) {
       const toTargetYaw = Math.atan2(playerX - lockTarget.x, playerZ - lockTarget.z);
       let diff = ((toTargetYaw - this.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * 0.14;
+      this.yaw += diff * yawAlpha;
       this.targetVec.set(
         (playerX + lockTarget.x * 0.35) / 1.35,
         playerY + 1.55,
@@ -85,8 +93,19 @@ export class ThirdPersonCamera {
     const minY = sampleHeight(cx, cz) + 1.1;
 
     this.desiredVec.set(cx, Math.max(rawY, minY), cz);
-    camera.position.lerp(this.desiredVec, 0.16);
+
+    if (!this.initialized) {
+      camera.position.copy(this.desiredVec);
+      this.smoothTargetVec.copy(this.targetVec);
+      this.initialized = true;
+    } else {
+      camera.position.lerp(this.desiredVec, posAlpha);
+      this.smoothTargetVec.lerp(this.targetVec, targetAlpha);
+    }
+
+    // Aplica shake sem acumular no vetor base suavizado
     camera.position.add(shakeOffset);
-    camera.lookAt(this.targetVec);
+    camera.lookAt(this.smoothTargetVec);
+    camera.position.sub(shakeOffset);
   }
 }

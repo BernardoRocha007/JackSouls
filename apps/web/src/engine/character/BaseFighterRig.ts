@@ -30,7 +30,7 @@ function loadRiggedTemplate(): Promise<RiggedTemplate> {
   if (!cachedRiggedPromise) {
     const loader = new GLTFLoader();
     cachedRiggedPromise = loader
-      .loadAsync('/models/hollow_rigged.glb?v=3')
+      .loadAsync('/models/hollow_rigged.glb?v=4')
       .then((gltf) => {
         gltf.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
@@ -265,7 +265,7 @@ export class BaseFighterRig {
         this.riggedReady = true;
         this.applyStanceVisibility();
         this.activeActionKey = null;
-        this.playClipForState('Idle', 0);
+        this.playClipForState('Idle', 0, false);
       })
       .catch(() => {
         // Mantém placeholder se o GLB não estiver acessível
@@ -311,16 +311,20 @@ export class BaseFighterRig {
     }
   }
 
-  private clipKeyForState(state: VisualCombatState): string {
+  private clipKeyForState(state: VisualCombatState, isMoving: boolean): string {
     if (state === 'Roll') return 'Roll';
     const prefix = this.stance === 'great_sword' ? 'gs_' : 'ss_';
+    if (state === 'Block' && isMoving) {
+      const moveKey = `${prefix}BlockMove`;
+      if (this.actions.has(moveKey)) return moveKey;
+    }
     const mapped = state === 'GuardBreak' ? 'Parried' : state;
     return `${prefix}${mapped}`;
   }
 
-  private playClipForState(state: VisualCombatState, stateTick: number): void {
+  private playClipForState(state: VisualCombatState, stateTick: number, isMoving: boolean): void {
     if (!this.mixer) return;
-    const key = this.clipKeyForState(state);
+    const key = this.clipKeyForState(state, isMoving);
     if (this.activeActionKey === key) return;
 
     const next = this.actions.get(key) ?? this.actions.get('ss_Idle');
@@ -361,12 +365,12 @@ export class BaseFighterRig {
     }
   }
 
-  public applyPose(state: VisualCombatState, stateTick: number): void {
+  public applyPose(state: VisualCombatState, stateTick: number, isMoving = false): void {
     this.bodyMat.color.copy(this.baseColor);
     this.setEmissive(this.isEnemy ? 0x1e0707 : 0x000000);
 
     // Feedbacks visuais sutis sobre o modelo rigado
-    if (state === 'Roll' && stateTick >= 2 && stateTick <= 16) {
+    if (state === 'Roll' && stateTick >= 3 && stateTick <= 22) {
       this.setEmissive(0x284066);
     } else if (state === 'Parry' && stateTick >= 6 && stateTick < 16) {
       this.setEmissive(0x886b1a);
@@ -379,7 +383,7 @@ export class BaseFighterRig {
     if (this.riggedReady) {
       this.torso.rotation.set(0, 0, 0);
       this.torso.position.set(0, 0, 0);
-      this.playClipForState(state, stateTick);
+      this.playClipForState(state, stateTick, isMoving);
       return;
     }
 

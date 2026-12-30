@@ -1,19 +1,22 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
 use jacksouls_core_sim::combat::Fighter;
 use jacksouls_core_sim::protocol::{
-    CombatEvent, InputCmd, MatchMode, PlayerId, StateSnapshot,
+    ActionInput, CombatEvent, InputCmd, MatchMode, PlayerId, StateSnapshot,
 };
 use jacksouls_core_sim::SimulationWorld;
 
 use crate::lag_comp::{compute_rewind_ticks, HistoryBuffer};
 
+const MAX_INPUT_QUEUE_PER_PLAYER: usize = 16;
+
 pub struct MatchRoomCore {
     pub room_id: String,
     pub mode: MatchMode,
     pub world: SimulationWorld,
-    latest_inputs: BTreeMap<PlayerId, InputCmd>,
+    input_queues: BTreeMap<PlayerId, VecDeque<InputCmd>>,
+    last_motion: BTreeMap<PlayerId, InputCmd>,
     last_ack_seq: BTreeMap<PlayerId, u32>,
     slots_used: usize,
     history: HistoryBuffer,
@@ -28,7 +31,8 @@ impl MatchRoomCore {
             room_id,
             mode,
             world: SimulationWorld::with_mode(mode),
-            latest_inputs: BTreeMap::new(),
+            input_queues: BTreeMap::new(),
+            last_motion: BTreeMap::new(),
             last_ack_seq: BTreeMap::new(),
             slots_used: 0,
             history: HistoryBuffer::new(),
@@ -42,25 +46,50 @@ impl MatchRoomCore {
         let slot = self.slots_used;
         self.slots_used += 1;
         self.last_ack_seq.insert(id, 0);
+        self.input_queues.insert(id, VecDeque::with_capacity(8));
         self.world.spawn_for_mode(id, slot)
     }
 
     pub fn remove_player(&mut self, id: PlayerId) {
         self.world.remove_fighter(id);
-        self.latest_inputs.remove(&id);
+        self.input_queues.remove(&id);
+        self.last_motion.remove(&id);
         self.last_ack_seq.remove(&id);
     }
 
     pub fn submit_input(&mut self, id: PlayerId, cmd: InputCmd) {
         let clean = cmd.sanitize();
         let _rewind = compute_rewind_ticks(self.world.tick, clean.client_tick);
-        self.last_ack_seq.insert(id, clean.seq);
-        self.latest_inputs.insert(id, clean);
+        let q = self.input_queues.entry(id).or_default();
+        if q.len() >= MAX_INPUT_QUEUE_PER_PLAYER {
+            // Se a fila encher, descarta apenas um comando sem ação para nunca perder Roll/Attack/BlockEnd
+            if let Some(pos) = q.iter().position(|c| c.action == ActionInput::None) {
+                q.remove(pos);
+            } else {
+                q.pop_front();
+            }
+        }
+        q.push_back(clean);
     }
 
     pub fn tick_once(&mut self) -> (StateSnapshot, Vec<CombatEvent>) {
         let start = Instant::now();
-        let events = self.world.step(&self.latest_inputs);
+        let mut step_inputs: BTreeMap<PlayerId, InputCmd> = BTreeMap::new();
+
+        for (&id, q) in self.input_queues.iter_mut() {
+            if let Some(cmd) = q.pop_front() {
+                self.last_ack_seq.insert(id, cmd.seq);
+                // Guarda último movimento com action=None para o caso de um tick sem pacote novo
+                let mut motion_only = cmd;
+                motion_only.action = ActionInput::None;
+                self.last_motion.insert(id, motion_only);
+                step_inputs.insert(id, cmd);
+            } else if let Some(&motion_only) = self.last_motion.get(&id) {
+                step_inputs.insert(id, motion_only);
+            }
+        }
+
+        let events = self.world.step(&step_inputs);
         let acks: Vec<(PlayerId, u32)> = self
             .last_ack_seq
             .iter()
@@ -94,7 +123,7 @@ impl MatchRoomCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jacksouls_core_sim::protocol::ActionInput;
+    use jacksouls_core_sim::protocol::{ActionInput, ActionState};
 
     #[test]
     fn team_2v2_assigns_balanced_teams_and_blocks_friendly_fire() {
@@ -104,6 +133,78 @@ mod tests {
         let p3 = room.add_player(3);
         assert_ne!(p1.team_id, p2.team_id);
         assert_eq!(p1.team_id, p3.team_id);
+    }
+
+    #[test]
+    fn queued_one_shot_actions_are_never_overwritten_or_replayed() {
+        let mut room = MatchRoomCore::new("duel_queue".into(), MatchMode::Duel1v1);
+        room.add_player(1);
+
+        // Dois pacotes chegam antes do tick: seq 1 tem Roll, seq 2 tem None
+        room.submit_input(
+            1,
+            InputCmd {
+                seq: 1,
+                client_tick: 1,
+                move_x: 0.0,
+                move_z: 1.0,
+                yaw: 0.0,
+                lock_on_target: None,
+                action: ActionInput::Roll,
+            },
+        );
+        room.submit_input(
+            1,
+            InputCmd {
+                seq: 2,
+                client_tick: 2,
+                move_x: 0.0,
+                move_z: 1.0,
+                yaw: 0.0,
+                lock_on_target: None,
+                action: ActionInput::None,
+            },
+        );
+
+        let (snap1, _) = room.tick_once();
+        assert_eq!(snap1.ack_for(1), 1);
+        assert_eq!(snap1.fighters[0].state, ActionState::Roll);
+
+        let (snap2, _) = room.tick_once();
+        assert_eq!(snap2.ack_for(1), 2);
+        assert_eq!(snap2.fighters[0].state, ActionState::Roll);
+
+        // BlockStart seguido de BlockEnd no mesmo burst nunca fica preso em Block
+        room.submit_input(
+            1,
+            InputCmd {
+                seq: 3,
+                client_tick: 3,
+                move_x: 0.0,
+                move_z: 0.0,
+                yaw: 0.0,
+                lock_on_target: None,
+                action: ActionInput::BlockStart,
+            },
+        );
+        room.submit_input(
+            1,
+            InputCmd {
+                seq: 4,
+                client_tick: 4,
+                move_x: 0.0,
+                move_z: 0.0,
+                yaw: 0.0,
+                lock_on_target: None,
+                action: ActionInput::BlockEnd,
+            },
+        );
+        for _ in 0..45 {
+            room.tick_once();
+        }
+        let (final_snap, _) = room.tick_once();
+        assert_eq!(final_snap.fighters[0].state, ActionState::Idle);
+        assert!(!final_snap.fighters[0].blocking_held);
     }
 
     #[test]

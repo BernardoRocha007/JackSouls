@@ -172,6 +172,7 @@ pub struct FighterSnapshot {
     pub state: ActionState,
     pub state_tick: u16,
     pub grounded: bool,
+    pub blocking_held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
