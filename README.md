@@ -133,10 +133,10 @@ Esta etapa gerou aprendizados importantes que economizam tempo nas próximas pe�
    - Processado no **Blender 5.3.1**:
      - Texturas redimensionadas de **`4096×4096` → `1024×1024` (JPEG qualidade 85)** → arquivo caiu de **`7,3 MB` para `745 KB`**.
      - Escalado exatamente para **`1,75 m`** com pivô dos pés em `z = 0` e `smooth shading`.
-     - Salvo em:
-       - `apps/web/public/models/hollow_base.glb` (usado pelo jogo com cache único no `BaseFighterRig.ts`).
-       - `assets/hollow_base/output/hollow_base_final.blend` (arquivo Blender editável).
-       - `assets/hollow_base/output/hollow_base_for_mixamo.fbx` (pronto para subir no Mixamo).
+5. **Rigging & Animações (Mixamo → `hollow_rigged.glb`):**
+   - Importados **`Pro Sword and Shield Pack`** + **`Great Sword Pack`** (combate sem escudo / 2 mãos) + **`Sprinting Forward Roll.fbx`** com *root motion* horizontal travado (*In-Place*) para sincronizar com o `rapier3d`.
+   - Empacotadas **23 animações** (`ss_*`, `gs_*` e `Roll`) + **65 ossos** + texturas `1024×1024` em um único **`apps/web/public/models/hollow_rigged.glb` (`2,4 MB`)**.
+   - Integrado no `BaseFighterRig.ts` via `SkeletonUtils.clone` + `THREE.AnimationMixer` (crossfade `0.11s`, velocidade ajustada aos ticks do servidor) com espada e escudo presos nos ossos reais **`RightHand`/`LeftHand`** e tecla **`F`** para alternar entre **Espada & Escudo** e **2 Mãos (sem escudo)**.
 
 ---
 

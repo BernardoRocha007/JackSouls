@@ -16,8 +16,8 @@
 
 ## Execution Progress Tracker (Resume Point)
 
-- **Last Completed Task:** Task 9 + **Hollow Base Character GLB integrado** (`745 KB`, `1.75 m`, texturas `1024×1024` JPEG 85)
-- **Next Action:** Subir `assets/hollow_base/output/hollow_base_for_mixamo.fbx` no Mixamo para gerar rig/animações (`Idle`, `Run`, `Roll`, `AttackLight`, `AttackHeavy`, `Block`, `Parry`, `Hitstun`, `Dead`) e iniciar **Fase 2** (armas/armaduras modulares e tela de build).
+- **Last Completed Task:** Task 9 + **Hollow Base Rigado com 23 animações Mixamo (`hollow_rigged.glb`, `2.4 MB`) integrado com `AnimationMixer`, `SkeletonUtils` e sockets `RightHand`/`LeftHand`**
+- **Next Action:** Testar no navegador (`F` alterna Espada+Escudo vs. 2 Mãos sem escudo), ajustar rotação fina da espada/escudo se necessário ao vivo, e iniciar **Fase 2** (armas/armaduras modulares e tela de builds).
 - **Verified Evidence (2026-12-29):**
   - `cargo test --workspace --release`: **21/21 passed** (`core-sim`: 16/16 em `0.16s`; `server` unit + benchmark 8 lutadores `< 2ms`: 3/3 em `0.11s`; `server` E2E 2 clientes WebSocket + `/health`: 1/1 em `0.08s`; `wasm-client` reconcile: 1/1 em `0.00s`).
   - `pnpm --filter @jacksouls/web build:wasm`: `jacksouls_wasm_client_bg.wasm` gerado com **`604 KB`** (`wasm-opt` ativo).

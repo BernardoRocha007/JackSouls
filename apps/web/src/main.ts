@@ -139,6 +139,10 @@ window.addEventListener('keydown', (e) => {
     queuedActionCode = 2;
   } else if (code === 'KeyQ') {
     queuedActionCode = 6;
+  } else if (code === 'KeyF') {
+    const next = playerRig.getStance() === 'sword_shield' ? 'great_sword' : 'sword_shield';
+    playerRig.setStance(next);
+    showBanner(next === 'great_sword' ? '2 MÃOS (SEM ESCUDO)' : 'ESPADA & ESCUDO');
   }
 });
 
@@ -374,12 +378,13 @@ function animate(nowMs: number): void {
     }
   }
 
-  // Atualiza jogador local (congela pose durante hitstop para peso de impacto)
+  // Atualiza jogador local (congela animação durante hitstop para peso de impacto)
   const lf = session.localFighter;
   playerRig.root.position.set(lf.x, lf.y, lf.z);
   playerRig.root.rotation.y = lf.yaw;
   if (!feedback.isHitstopActive()) {
     playerRig.applyPose(lf.state, lf.stateTick);
+    playerRig.update(dt);
   }
 
   // Atualiza lutadores remotos interpolados (ou dummy local quando offline)
@@ -408,11 +413,14 @@ function animate(nowMs: number): void {
       rig.setHpRatio(rf.hp / Math.max(1, rf.maxHp), camera);
       if (!feedback.isHitstopActive()) {
         rig.applyPose(rf.state as VisualCombatState, rf.stateTick);
+        rig.update(dt);
       }
     }
   } else {
     dummyRig.root.visible = true;
     dummyRig.setHpRatio(1, camera);
+    dummyRig.applyPose('Idle', 0);
+    dummyRig.update(dt);
     totalFighters = 2;
   }
 

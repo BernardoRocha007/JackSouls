@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 export type VisualCombatState =
   | 'Idle'
@@ -16,43 +17,82 @@ export type VisualCombatState =
   | 'Parried'
   | 'Dead';
 
-let cachedHollowPromise: Promise<THREE.Group> | null = null;
+export type WeaponStance = 'sword_shield' | 'great_sword';
 
-function loadHollowTemplate(): Promise<THREE.Group> {
-  if (!cachedHollowPromise) {
+interface RiggedTemplate {
+  scene: THREE.Group;
+  animations: THREE.AnimationClip[];
+}
+
+let cachedRiggedPromise: Promise<RiggedTemplate> | null = null;
+
+function loadRiggedTemplate(): Promise<RiggedTemplate> {
+  if (!cachedRiggedPromise) {
     const loader = new GLTFLoader();
-    cachedHollowPromise = loader
-      .loadAsync('/models/hollow_base.glb')
+    cachedRiggedPromise = loader
+      .loadAsync('/models/hollow_rigged.glb')
       .then((gltf) => {
-        const template = gltf.scene;
-        template.traverse((obj) => {
+        gltf.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
             obj.castShadow = true;
             obj.receiveShadow = true;
+            if (obj instanceof THREE.SkinnedMesh) {
+              obj.frustumCulled = false;
+            }
           }
         });
-        return template;
+        return {
+          scene: gltf.scene,
+          animations: gltf.animations,
+        };
       })
       .catch((err) => {
-        cachedHollowPromise = null;
+        cachedRiggedPromise = null;
         throw err;
       });
   }
-  return cachedHollowPromise;
+  return cachedRiggedPromise;
+}
+
+const LOOPING_STATES = new Set<VisualCombatState>(['Idle', 'Move', 'Block', 'Airborne']);
+
+// Duração esperada na simulação 60 Hz (em segundos) para sincronizar velocidade de ataques/roll/parry
+const TARGET_DURATION_SEC: Partial<Record<VisualCombatState, number>> = {
+  Roll: 28 / 60,
+  AttackLight: 30 / 60,
+  AttackLight2: 30 / 60,
+  AttackHeavy: 50 / 60,
+  Parry: 36 / 60,
+  Hitstun: 16 / 60,
+  GuardBreak: 45 / 60,
+  Parried: 60 / 60,
+};
+
+function findHandBone(root: THREE.Object3D, side: 'Right' | 'Left'): THREE.Object3D | null {
+  let found: THREE.Object3D | null = null;
+  const target = `${side}Hand`;
+  root.traverse((obj) => {
+    if (found) return;
+    if (obj.name.endsWith(target) || obj.name.includes(`${side}Hand`)) {
+      if (!obj.name.includes('Thumb') && !obj.name.includes('Index') && !obj.name.includes('Middle') && !obj.name.includes('Ring') && !obj.name.includes('Pinky')) {
+        found = obj;
+      }
+    }
+  });
+  return found;
 }
 
 /**
- * Agente Vektor — Personagem Base do JackSouls.
- * Carrega `/models/hollow_base.glb` (1.75m, A-pose, 745 KB) com cache compartilhado,
- * mantendo as primitivas como fallback instantâneo enquanto o GLB baixa.
+ * Agente Vektor — Personagem Base Rigado do JackSouls.
+ * Carrega `/models/hollow_rigged.glb` (2.4 MB, 65 ossos, 23 animações Mixamo:
+ * `ss_*` Espada+Escudo, `gs_*` Great Sword sem escudo e `Roll` In-Place).
  */
 export class BaseFighterRig {
   public readonly root = new THREE.Group();
   private readonly torso = new THREE.Group();
-  private readonly visualAnchor = new THREE.Group();
   private readonly placeholderGroup = new THREE.Group();
-  private readonly handR = new THREE.Group();
-  private readonly handL = new THREE.Group();
+  private readonly weaponGroup = new THREE.Group();
+  private readonly shieldGroup = new THREE.Group();
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private readonly hollowMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly baseColor: THREE.Color;
@@ -61,6 +101,12 @@ export class BaseFighterRig {
   private readonly hpFillMesh: THREE.Mesh | null = null;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  private activeActionKey: string | null = null;
+  private stance: WeaponStance = 'sword_shield';
+  private riggedReady = false;
   private disposed = false;
 
   constructor(tintHex: number, showOverheadHp = false) {
@@ -73,9 +119,9 @@ export class BaseFighterRig {
       flatShading: true,
     });
     const steelMat = new THREE.MeshStandardMaterial({
-      color: 0xaab2bf,
-      roughness: 0.35,
-      metalness: 0.82,
+      color: 0xb4bcc8,
+      roughness: 0.32,
+      metalness: 0.85,
       flatShading: true,
     });
     const shieldMat = new THREE.MeshStandardMaterial({
@@ -86,12 +132,10 @@ export class BaseFighterRig {
     });
     this.materials.push(this.bodyMat, steelMat, shieldMat);
 
-    // Ancora para o corpo inteiro (permite inclinação/roll suave com GLB ou placeholder)
-    this.root.add(this.visualAnchor);
-    this.visualAnchor.add(this.torso);
+    this.root.add(this.torso);
     this.torso.add(this.placeholderGroup);
 
-    // Placeholder instantâneo enquanto hollow_base.glb carrega
+    // Placeholder instantâneo enquanto hollow_rigged.glb carrega
     const legsGeom = new THREE.CylinderGeometry(0.24, 0.2, 0.85, 6);
     const chestGeom = new THREE.BoxGeometry(0.62, 0.68, 0.32);
     const headGeom = new THREE.OctahedronGeometry(0.22, 1);
@@ -112,33 +156,36 @@ export class BaseFighterRig {
     head.castShadow = true;
     this.placeholderGroup.add(head);
 
-    // Socket mão direita (Espada Longa Base)
-    this.handR.position.set(-0.44, 1.06, 0.16);
-    this.torso.add(this.handR);
-
-    const bladeGeom = new THREE.BoxGeometry(0.08, 1.38, 0.04);
-    const guardGeom = new THREE.BoxGeometry(0.32, 0.06, 0.08);
-    this.geometries.push(bladeGeom, guardGeom);
+    // Espada Longa Base (será acoplada ao osso RightHand)
+    const bladeGeom = new THREE.BoxGeometry(0.06, 1.15, 0.025);
+    const guardGeom = new THREE.BoxGeometry(0.26, 0.045, 0.065);
+    const hiltGeom = new THREE.CylinderGeometry(0.022, 0.026, 0.22, 6);
+    this.geometries.push(bladeGeom, guardGeom, hiltGeom);
 
     const blade = new THREE.Mesh(bladeGeom, steelMat);
-    blade.position.set(0, 0.54, 0.22);
-    blade.rotation.x = Math.PI * 0.32;
+    blade.position.set(0, 0.68, 0);
     blade.castShadow = true;
-    this.handR.add(blade);
+    this.weaponGroup.add(blade);
 
     const guard = new THREE.Mesh(guardGeom, shieldMat);
-    guard.position.set(0, 0.04, 0.04);
-    this.handR.add(guard);
+    guard.position.set(0, 0.1, 0);
+    this.weaponGroup.add(guard);
 
-    // Socket mão esquerda (Escudo Base)
-    this.handL.position.set(0.44, 1.04, 0.22);
-    this.torso.add(this.handL);
+    const hilt = new THREE.Mesh(hiltGeom, shieldMat);
+    hilt.position.set(0, -0.02, 0);
+    this.weaponGroup.add(hilt);
 
-    const shieldGeom = new THREE.BoxGeometry(0.52, 0.7, 0.08);
+    // Escudo Base (será acoplado ao osso LeftHand; oculto no modo great_sword)
+    const shieldGeom = new THREE.BoxGeometry(0.46, 0.62, 0.065);
     this.geometries.push(shieldGeom);
     const shield = new THREE.Mesh(shieldGeom, shieldMat);
     shield.castShadow = true;
-    this.handL.add(shield);
+    this.shieldGroup.add(shield);
+
+    // Posição temporária no placeholder
+    this.weaponGroup.position.set(-0.44, 1.06, 0.16);
+    this.shieldGroup.position.set(0.44, 1.04, 0.22);
+    this.placeholderGroup.add(this.weaponGroup, this.shieldGroup);
 
     if (showOverheadHp) {
       const bgGeom = new THREE.PlaneGeometry(1.1, 0.11);
@@ -156,13 +203,17 @@ export class BaseFighterRig {
       this.root.add(this.hpBarGroup);
     }
 
-    // Carrega o modelo Hollow final e substitui o placeholder assim que pronto
-    void loadHollowTemplate()
-      .then((template) => {
+    void loadRiggedTemplate()
+      .then(({ scene, animations }) => {
         if (this.disposed) return;
-        const clone = template.clone(true);
+        const clone = cloneSkinned(scene) as THREE.Group;
         clone.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            if (obj instanceof THREE.SkinnedMesh) {
+              obj.frustumCulled = false;
+            }
             const origMat = obj.material;
             if (origMat instanceof THREE.MeshStandardMaterial) {
               const m = origMat.clone();
@@ -174,12 +225,60 @@ export class BaseFighterRig {
             }
           }
         });
+
         this.placeholderGroup.visible = false;
         this.torso.add(clone);
+
+        // Prender espada e escudo nos ossos reais das mãos do Mixamo
+        const rightHand = findHandBone(clone, 'Right');
+        const leftHand = findHandBone(clone, 'Left');
+        if (rightHand) {
+          this.weaponGroup.position.set(0.02, 0.08, 0.02);
+          this.weaponGroup.rotation.set(Math.PI * 0.5, 0, 0);
+          this.weaponGroup.scale.setScalar(1.0);
+          rightHand.add(this.weaponGroup);
+        }
+        if (leftHand) {
+          this.shieldGroup.position.set(0.06, 0.08, 0.06);
+          this.shieldGroup.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
+          this.shieldGroup.scale.setScalar(1.0);
+          leftHand.add(this.shieldGroup);
+        }
+
+        // Registrar as 23 animações no AnimationMixer
+        const mixer = new THREE.AnimationMixer(clone);
+        this.mixer = mixer;
+        for (const clip of animations) {
+          const action = mixer.clipAction(clip);
+          this.actions.set(clip.name, action);
+        }
+
+        this.riggedReady = true;
+        this.applyStanceVisibility();
+        this.activeActionKey = null;
+        this.playClipForState('Idle', 0);
       })
       .catch(() => {
         // Mantém placeholder se o GLB não estiver acessível
       });
+  }
+
+  public getStance(): WeaponStance {
+    return this.stance;
+  }
+
+  public setStance(stance: WeaponStance): void {
+    if (this.stance === stance) return;
+    this.stance = stance;
+    this.applyStanceVisibility();
+    // Força troca imediata para o conjunto ss_ ou gs_
+    this.activeActionKey = null;
+  }
+
+  private applyStanceVisibility(): void {
+    const isTwoHand = this.stance === 'great_sword';
+    this.shieldGroup.visible = !isTwoHand;
+    this.weaponGroup.scale.set(isTwoHand ? 1.35 : 1.0, isTwoHand ? 1.32 : 1.0, isTwoHand ? 1.35 : 1.0);
   }
 
   public setHpRatio(ratio: number, camera: THREE.Camera): void {
@@ -194,94 +293,96 @@ export class BaseFighterRig {
     this.bodyMat.emissive.setHex(hex);
     for (const m of this.hollowMaterials) {
       m.emissive.setHex(hex);
-      m.emissiveIntensity = hex === 0x000000 ? 0 : 0.45;
+      m.emissiveIntensity = hex === 0x000000 ? 0 : 0.4;
+    }
+  }
+
+  private clipKeyForState(state: VisualCombatState): string {
+    if (state === 'Roll') return 'Roll';
+    const prefix = this.stance === 'great_sword' ? 'gs_' : 'ss_';
+    const mapped = state === 'GuardBreak' ? 'Parried' : state;
+    return `${prefix}${mapped}`;
+  }
+
+  private playClipForState(state: VisualCombatState, stateTick: number): void {
+    if (!this.mixer) return;
+    const key = this.clipKeyForState(state);
+    if (this.activeActionKey === key) return;
+
+    const next = this.actions.get(key) ?? this.actions.get('ss_Idle');
+    if (!next) return;
+
+    const prev = this.activeActionKey ? this.actions.get(this.activeActionKey) : null;
+    const isLoop = LOOPING_STATES.has(state);
+    next.setLoop(isLoop ? THREE.LoopRepeat : THREE.LoopOnce, isLoop ? Infinity : 1);
+    next.clampWhenFinished = !isLoop;
+
+    // Ajusta velocidade do clipe para casar com os ticks autoritativos da simulação
+    const targetSec = TARGET_DURATION_SEC[state];
+    const clipDur = next.getClip().duration;
+    if (targetSec && clipDur > 0.05) {
+      next.timeScale = Math.min(2.6, Math.max(0.5, clipDur / targetSec));
+    } else {
+      next.timeScale = 1.0;
+    }
+
+    next.reset();
+    if (!isLoop && stateTick > 0) {
+      next.time = Math.min(clipDur * 0.9, (stateTick / 60) * next.timeScale);
+    }
+    next.fadeIn(0.11).play();
+    if (prev && prev !== next) {
+      prev.fadeOut(0.11);
+    }
+    this.activeActionKey = key;
+  }
+
+  public update(dt: number): void {
+    if (this.mixer) {
+      this.mixer.update(dt);
     }
   }
 
   public applyPose(state: VisualCombatState, stateTick: number): void {
-    this.torso.rotation.set(0, 0, 0);
-    this.torso.position.set(0, 0, 0);
-    this.handR.rotation.set(0, 0, 0);
-    this.handL.rotation.set(0, 0, 0);
-    this.handR.position.set(-0.44, 1.06, 0.16);
-    this.handL.position.set(0.44, 1.04, 0.22);
     this.bodyMat.color.copy(this.baseColor);
     this.setEmissive(this.isEnemy ? 0x1e0707 : 0x000000);
 
-    switch (state) {
-      case 'Roll': {
-        const p = Math.min(1, stateTick / 28);
-        this.torso.position.y = Math.sin(p * Math.PI) * 0.25;
-        this.torso.rotation.x = p * Math.PI * 2;
-        if (stateTick >= 2 && stateTick <= 16) {
-          this.setEmissive(0x284066); // Cue sutil de i-frames
-        }
-        break;
-      }
-      case 'AttackLight': {
-        const p = Math.min(1, stateTick / 30);
-        const swing = Math.sin(p * Math.PI);
-        this.torso.rotation.y = (0.5 - p) * 0.9;
-        this.handR.rotation.x = -0.75 + swing * 2.25;
-        break;
-      }
-      case 'AttackLight2': {
-        const p = Math.min(1, stateTick / 30);
-        const swing = Math.sin(p * Math.PI);
-        this.torso.rotation.y = (p - 0.5) * 1.05;
-        this.handR.rotation.x = -0.9 + swing * 2.4;
-        this.handR.rotation.z = -0.45 * swing;
-        break;
-      }
-      case 'AttackHeavy': {
-        const p = Math.min(1, stateTick / 50);
-        const windup =
-          p < 0.45 ? -1.45 * (p / 0.45) : -1.45 + ((p - 0.45) / 0.55) * 3.1;
-        this.torso.rotation.x = p > 0.45 ? 0.24 : -0.14;
-        this.handR.rotation.x = windup;
-        break;
-      }
-      case 'Block':
-        this.handL.position.set(0.16, 1.16, 0.46);
-        this.handL.rotation.y = -0.3;
-        break;
-      case 'Parry': {
-        const p = Math.min(1, stateTick / 36);
-        const sweep = Math.sin(p * Math.PI);
-        this.handL.position.set(0.14 - sweep * 0.46, 1.18, 0.46);
-        this.handL.rotation.y = -0.95 * sweep;
-        if (stateTick >= 6 && stateTick < 16) {
-          this.setEmissive(0x886b1a); // Cue dourado da janela ativa de parry
-        }
-        break;
-      }
-      case 'Hitstun':
-        this.torso.rotation.x = -0.26;
-        this.setEmissive(0x7a1818);
-        break;
-      case 'Parried':
-      case 'GuardBreak':
-        this.torso.rotation.x = -0.36;
-        this.handR.rotation.z = -0.6;
-        this.setEmissive(0x8c6312);
-        break;
-      case 'Dead':
-        this.torso.rotation.x = -Math.PI * 0.48;
-        this.torso.position.y = 0.16;
-        break;
-      case 'Move':
-        this.torso.rotation.x = 0.06;
-        break;
-      case 'Airborne':
-        this.torso.rotation.x = -0.12;
-        break;
-      default:
-        break;
+    // Feedbacks visuais sutis sobre o modelo rigado
+    if (state === 'Roll' && stateTick >= 2 && stateTick <= 16) {
+      this.setEmissive(0x284066);
+    } else if (state === 'Parry' && stateTick >= 6 && stateTick < 16) {
+      this.setEmissive(0x886b1a);
+    } else if (state === 'Hitstun') {
+      this.setEmissive(0x7a1818);
+    } else if (state === 'Parried' || state === 'GuardBreak') {
+      this.setEmissive(0x8c6312);
+    }
+
+    if (this.riggedReady) {
+      this.torso.rotation.set(0, 0, 0);
+      this.torso.position.set(0, 0, 0);
+      this.playClipForState(state, stateTick);
+      return;
+    }
+
+    // Fallback procedural caso o GLB ainda esteja carregando
+    this.torso.rotation.set(0, 0, 0);
+    this.torso.position.set(0, 0, 0);
+    if (state === 'Roll') {
+      const p = Math.min(1, stateTick / 28);
+      this.torso.position.y = Math.sin(p * Math.PI) * 0.25;
+      this.torso.rotation.x = p * Math.PI * 2;
+    } else if (state === 'Dead') {
+      this.torso.rotation.x = -Math.PI * 0.48;
+      this.torso.position.y = 0.16;
+    } else if (state === 'Move') {
+      this.torso.rotation.x = 0.06;
     }
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.mixer?.stopAllAction();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
   }
