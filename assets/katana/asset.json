@@ -1,0 +1,9 @@
+{
+  "name": "katana",
+  "main_view": "front",
+  "stands_on_ground": false,
+  "size": {"axis": "z", "meters": 1.22},
+  "views": {
+    "front": {"image": "refs/front.png", "yaw": 0}
+  }
+}

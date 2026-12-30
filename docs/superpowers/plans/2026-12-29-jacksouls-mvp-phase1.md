@@ -16,12 +16,11 @@
 
 ## Execution Progress Tracker (Resume Point)
 
-- **Last Completed Task:** Task 9 + **Hollow Base Rigado (25 animações Mixamo retargetadas A-pose + `BlockMove`), Frame Data Dark Souls 3 (60 Hz) e Equipamentos 3D MeshCrafter3D (`iron_longsword.glb` + `round_shield.glb`) integrados nos ossos `RightHand`/`LeftForeArm`**
-- **Next Action:** Testar no navegador via `pnpm dev` (`F` alterna Espada+Escudo vs. 2 Mãos sem escudo) e avançar na **Fase 2** (novas armas/armaduras modulares, UI de seleção de loadout e SFX).
+- **Last Completed Task:** Task 9 + **Hollow Base Rigado (25 animações Mixamo A-pose + `BlockMove`), Frame Data DS3, Espada Longa & Escudo Redondo equipados, e 3 novos modelos 3D pintados prontos em `apps/web/public/models/` (`katana.glb`, `dagger.glb`, `greatsword.glb`)**
+- **Next Action:** No PC de casa, rodar `git pull`, plugar `katana.glb`, `dagger.glb` e `greatsword.glb` no seletor/loadout de armas em `BaseFighterRig.ts` + `data/weapons.json` (opcional: inclinar as fitas da base do cabo do espadão para baixo se preferir).
 - **Verified Evidence (2026-12-30):**
-  - `cargo test --workspace --release`: **24/24 passed** (`core-sim`: 18/18 com testes de roll-cancel DS3 e terreno; `server`: 4/4 com fila FIFO `VecDeque<InputCmd>` e benchmark 8 lutadores `< 2ms`; E2E WebSocket: 1/1; `wasm-client`: 1/1).
-  - `MeshCrafter3D`: `iron_longsword.glb` (`7.996` tris, erro médio `0.05%`, `check.py: CLEAN`) e `round_shield.glb` (`9.988` tris, erro médio `0.16%`, `check.py: CLEAN`).
-  - `pnpm --filter @jacksouls/web test`: **4/4 passed**; `pnpm --filter @jacksouls/web build`: **0 erros** (`1.86s`).
+  - `MeshCrafter3D`: `katana.glb` (`1.22 m`, `7.996` tris, `2.0 MB`, `check.py: CLEAN`), `dagger.glb` (`0.34 m`, `5.994` tris, `3.1 MB`, `check.py: CLEAN`), `greatsword.glb` (`1.52 m`, `7.996` tris, `1.9 MB`, `check.py: CLEAN`).
+  - `cargo test --workspace --release`: **24/24 passed** (`core-sim`: 18/18; `server`: 4/4; E2E WebSocket: 1/1; `wasm-client`: 1/1).
 - **Rulings Logged:**
   - `rapier3d = "=0.22.0"`: `ColliderBuilder::trimesh()` retorna `ColliderBuilder` direto (sem `Result`).
   - `data/arenas.json`: spawns de `2v2` ordenados alternadamente (`team: 1, 2, 1, 2`) para balanceamento imediato quando 2 jogadores entram.
