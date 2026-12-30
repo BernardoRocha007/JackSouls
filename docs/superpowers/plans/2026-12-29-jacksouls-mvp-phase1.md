@@ -16,8 +16,8 @@
 
 ## Execution Progress Tracker (Resume Point)
 
-- **Last Completed Task:** Task 9 — MVP Fase 1 **CONCLUÍDA** (100% verde)
-- **Next Action:** Ao retomar ou trocar de PC: clonar o repo, rodar `pnpm install`, `pnpm --filter @jacksouls/web build:wasm`, e iniciar **Fase 2** (armas/armaduras modulares, tela de build, WebTransport/QUIC e áudio/SFX).
+- **Last Completed Task:** Task 9 + **Hollow Base Character GLB integrado** (`745 KB`, `1.75 m`, texturas `1024×1024` JPEG 85)
+- **Next Action:** Subir `assets/hollow_base/output/hollow_base_for_mixamo.fbx` no Mixamo para gerar rig/animações (`Idle`, `Run`, `Roll`, `AttackLight`, `AttackHeavy`, `Block`, `Parry`, `Hitstun`, `Dead`) e iniciar **Fase 2** (armas/armaduras modulares e tela de build).
 - **Verified Evidence (2026-12-29):**
   - `cargo test --workspace --release`: **21/21 passed** (`core-sim`: 16/16 em `0.16s`; `server` unit + benchmark 8 lutadores `< 2ms`: 3/3 em `0.11s`; `server` E2E 2 clientes WebSocket + `/health`: 1/1 em `0.08s`; `wasm-client` reconcile: 1/1 em `0.00s`).
   - `pnpm --filter @jacksouls/web build:wasm`: `jacksouls_wasm_client_bg.wasm` gerado com **`604 KB`** (`wasm-opt` ativo).

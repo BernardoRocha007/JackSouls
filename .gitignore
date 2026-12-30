@@ -3,6 +3,8 @@ dist/
 target/
 pkg/
 apps/web/src/wasm-pkg/
+assets/hollow_base/refs/base_meshes/
+assets/hollow_base/work/
 .DS_Store
 *.log
 .env
