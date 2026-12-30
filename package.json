@@ -2,6 +2,7 @@
   "name": "jacksouls-monorepo",
   "private": true,
   "scripts": {
+    "dev": "bash ./dev.sh",
     "dev:web": "pnpm --filter @jacksouls/web dev",
     "build:web": "pnpm --filter @jacksouls/web build",
     "typecheck": "pnpm --filter @jacksouls/web typecheck",
