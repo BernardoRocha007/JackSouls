@@ -1,9 +1,9 @@
 use crate::data::{game_data, AttackData};
 use crate::protocol::{ActionInput, ActionState, CombatEvent, FighterSnapshot, PlayerId, FIXED_DT};
 
-pub const ROLL_TOTAL_TICKS: u16 = 28;
-pub const ROLL_IFRAME_START: u16 = 2;
-pub const ROLL_IFRAME_END: u16 = 16;
+pub const ROLL_TOTAL_TICKS: u16 = 38;
+pub const ROLL_IFRAME_START: u16 = 3;
+pub const ROLL_IFRAME_END: u16 = 22;
 pub const ROLL_STAMINA_COST: f32 = 22.0;
 
 pub const HITSTUN_TICKS: u16 = 16;

@@ -30,7 +30,7 @@ function loadRiggedTemplate(): Promise<RiggedTemplate> {
   if (!cachedRiggedPromise) {
     const loader = new GLTFLoader();
     cachedRiggedPromise = loader
-      .loadAsync('/models/hollow_rigged.glb')
+      .loadAsync('/models/hollow_rigged.glb?v=3')
       .then((gltf) => {
         gltf.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
@@ -58,10 +58,10 @@ const LOOPING_STATES = new Set<VisualCombatState>(['Idle', 'Move', 'Block', 'Air
 
 // Duração esperada na simulação 60 Hz (em segundos) para sincronizar velocidade de ataques/roll/parry
 const TARGET_DURATION_SEC: Partial<Record<VisualCombatState, number>> = {
-  Roll: 28 / 60,
-  AttackLight: 30 / 60,
-  AttackLight2: 30 / 60,
-  AttackHeavy: 50 / 60,
+  Roll: 38 / 60,
+  AttackLight: 42 / 60,
+  AttackLight2: 42 / 60,
+  AttackHeavy: 62 / 60,
   Parry: 36 / 60,
   Hitstun: 16 / 60,
   GuardBreak: 45 / 60,

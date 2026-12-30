@@ -5,9 +5,9 @@
       "id": "iron_longsword",
       "name": "Espada Longa de Ferro",
       "light": {
-        "startupTicks": 10,
-        "activeTicks": 6,
-        "recoveryTicks": 14,
+        "startupTicks": 12,
+        "activeTicks": 8,
+        "recoveryTicks": 22,
         "staminaCost": 18,
         "damage": 22,
         "staminaGuardDamage": 24,
@@ -16,9 +16,9 @@
         "knockback": 2.5
       },
       "light2": {
-        "startupTicks": 8,
-        "activeTicks": 6,
-        "recoveryTicks": 16,
+        "startupTicks": 10,
+        "activeTicks": 8,
+        "recoveryTicks": 24,
         "staminaCost": 16,
         "damage": 25,
         "staminaGuardDamage": 26,
@@ -27,9 +27,9 @@
         "knockback": 3.0
       },
       "heavy": {
-        "startupTicks": 20,
-        "activeTicks": 8,
-        "recoveryTicks": 22,
+        "startupTicks": 22,
+        "activeTicks": 10,
+        "recoveryTicks": 30,
         "staminaCost": 34,
         "damage": 44,
         "staminaGuardDamage": 52,
