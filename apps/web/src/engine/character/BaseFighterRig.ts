@@ -56,14 +56,14 @@ function loadRiggedTemplate(): Promise<RiggedTemplate> {
 
 const LOOPING_STATES = new Set<VisualCombatState>(['Idle', 'Move', 'Block', 'Airborne']);
 
-// Duração esperada na simulação 60 Hz (em segundos) para sincronizar velocidade de ataques/roll/parry
+// Duração esperada na simulação 60 Hz (calibrada em Dark Souls 3) para sincronizar velocidade de ataques/roll/parry
 const TARGET_DURATION_SEC: Partial<Record<VisualCombatState, number>> = {
-  Roll: 38 / 60,
-  AttackLight: 42 / 60,
-  AttackLight2: 42 / 60,
-  AttackHeavy: 62 / 60,
-  Parry: 36 / 60,
-  Hitstun: 16 / 60,
+  Roll: 34 / 60,
+  AttackLight: 36 / 60,
+  AttackLight2: 34 / 60,
+  AttackHeavy: 56 / 60,
+  Parry: 42 / 60,
+  Hitstun: 22 / 60,
   GuardBreak: 45 / 60,
   Parried: 60 / 60,
 };
@@ -77,6 +77,18 @@ function findHandBone(root: THREE.Object3D, side: 'Right' | 'Left'): THREE.Objec
       if (!obj.name.includes('Thumb') && !obj.name.includes('Index') && !obj.name.includes('Middle') && !obj.name.includes('Ring') && !obj.name.includes('Pinky')) {
         found = obj;
       }
+    }
+  });
+  return found;
+}
+
+function findForeArmBone(root: THREE.Object3D, side: 'Right' | 'Left'): THREE.Object3D | null {
+  let found: THREE.Object3D | null = null;
+  const target = `${side}ForeArm`;
+  root.traverse((obj) => {
+    if (found) return;
+    if (obj.name.endsWith(target) || obj.name.includes(target)) {
+      found = obj;
     }
   });
   return found;
@@ -157,27 +169,27 @@ export class BaseFighterRig {
     head.castShadow = true;
     this.placeholderGroup.add(head);
 
-    // Espada Longa Base (será acoplada ao osso RightHand)
-    const bladeGeom = new THREE.BoxGeometry(0.06, 1.15, 0.025);
-    const guardGeom = new THREE.BoxGeometry(0.26, 0.045, 0.065);
+    // Espada Longa Base (será acoplada ao osso RightHand com fio voltado para frente)
+    const bladeGeom = new THREE.BoxGeometry(0.024, 1.15, 0.062);
+    const guardGeom = new THREE.BoxGeometry(0.062, 0.045, 0.28);
     const hiltGeom = new THREE.CylinderGeometry(0.022, 0.026, 0.22, 6);
     this.geometries.push(bladeGeom, guardGeom, hiltGeom);
 
     const blade = new THREE.Mesh(bladeGeom, steelMat);
-    blade.position.set(0, 0.68, 0);
+    blade.position.set(0, 0.66, 0);
     blade.castShadow = true;
     this.weaponGroup.add(blade);
 
     const guard = new THREE.Mesh(guardGeom, shieldMat);
-    guard.position.set(0, 0.1, 0);
+    guard.position.set(0, 0.09, 0);
     this.weaponGroup.add(guard);
 
     const hilt = new THREE.Mesh(hiltGeom, shieldMat);
     hilt.position.set(0, -0.02, 0);
     this.weaponGroup.add(hilt);
 
-    // Escudo Base (será acoplado ao osso LeftHand; oculto no modo great_sword)
-    const shieldGeom = new THREE.BoxGeometry(0.46, 0.62, 0.065);
+    // Escudo Base (acoplado ao antebraço esquerdo LeftForeArm; oculto no modo great_sword)
+    const shieldGeom = new THREE.BoxGeometry(0.42, 0.56, 0.045);
     this.geometries.push(shieldGeom);
     const shield = new THREE.Mesh(shieldGeom, shieldMat);
     shield.castShadow = true;
@@ -230,28 +242,28 @@ export class BaseFighterRig {
         this.placeholderGroup.visible = false;
         this.torso.add(clone);
 
-        // Prender espada e escudo nos ossos reais das mãos do Mixamo.
-        // O Armature exportado pelo FBX tem scale=0.01 (cm->m), então compensamos
-        // com 1/worldScale para que espada (1.15m) e escudo (0.46x0.62m) fiquem em tamanho real.
+        // Prender espada na mão direita (RightHand) e escudo no antebraço esquerdo (LeftForeArm).
+        // Calibrado visualmente no Blender: +X do RightHand sai pelo polegar (direção natural da lâmina)
+        // e -Z do LeftForeArm aponta para o lado externo do antebraço (zero clipping na perna).
         clone.updateMatrixWorld(true);
         const worldScale = new THREE.Vector3();
         const rightHand = findHandBone(clone, 'Right');
-        const leftHand = findHandBone(clone, 'Left');
+        const leftForeArm = findForeArmBone(clone, 'Left') ?? findHandBone(clone, 'Left');
         if (rightHand) {
           rightHand.getWorldScale(worldScale);
           const invR = worldScale.x > 0.0001 ? 1 / worldScale.x : 100;
-          this.weaponGroup.position.set(0.02 * invR, 0.08 * invR, 0.02 * invR);
-          this.weaponGroup.rotation.set(Math.PI * 0.5, 0, 0);
+          this.weaponGroup.position.set(0, 0.08 * invR, 0.02 * invR);
+          this.weaponGroup.rotation.set(0, 0, -Math.PI * (82 / 180));
           this.weaponBaseScale = invR;
           rightHand.add(this.weaponGroup);
         }
-        if (leftHand) {
-          leftHand.getWorldScale(worldScale);
+        if (leftForeArm) {
+          leftForeArm.getWorldScale(worldScale);
           const invL = worldScale.x > 0.0001 ? 1 / worldScale.x : 100;
-          this.shieldGroup.position.set(0.05 * invL, 0.08 * invL, 0.05 * invL);
-          this.shieldGroup.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
+          this.shieldGroup.position.set(0, 0.16 * invL, -0.07 * invL);
+          this.shieldGroup.rotation.set(0, Math.PI, 0);
           this.shieldGroup.scale.setScalar(invL);
-          leftHand.add(this.shieldGroup);
+          leftForeArm.add(this.shieldGroup);
         }
 
         // Registrar as 23 animações no AnimationMixer
@@ -369,10 +381,10 @@ export class BaseFighterRig {
     this.bodyMat.color.copy(this.baseColor);
     this.setEmissive(this.isEnemy ? 0x1e0707 : 0x000000);
 
-    // Feedbacks visuais sutis sobre o modelo rigado
-    if (state === 'Roll' && stateTick >= 3 && stateTick <= 22) {
+    // Feedbacks visuais sutis sobre o modelo rigado (calibrados em Dark Souls 3)
+    if (state === 'Roll' && stateTick <= 13) {
       this.setEmissive(0x284066);
-    } else if (state === 'Parry' && stateTick >= 6 && stateTick < 16) {
+    } else if (state === 'Parry' && stateTick >= 9 && stateTick < 18) {
       this.setEmissive(0x886b1a);
     } else if (state === 'Hitstun') {
       this.setEmissive(0x7a1818);

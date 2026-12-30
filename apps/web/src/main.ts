@@ -250,22 +250,22 @@ function stepFallback(mx: number, mz: number, yaw: number, actionCode: number): 
       fallbackLocal.stamina -= 22;
       fallbackLocal.state = 'Roll';
       fallbackLocal.stateTick = 0;
-      fallbackLocal.durationTicks = 28;
+      fallbackLocal.durationTicks = 34;
     } else if (actionCode === 1 && fallbackLocal.stamina >= 18) {
       fallbackLocal.stamina -= 18;
       fallbackLocal.state = 'AttackLight';
       fallbackLocal.stateTick = 0;
-      fallbackLocal.durationTicks = 30;
+      fallbackLocal.durationTicks = 36;
     } else if (actionCode === 2 && fallbackLocal.stamina >= 34) {
       fallbackLocal.stamina -= 34;
       fallbackLocal.state = 'AttackHeavy';
       fallbackLocal.stateTick = 0;
-      fallbackLocal.durationTicks = 50;
+      fallbackLocal.durationTicks = 56;
     } else if (actionCode === 6 && fallbackLocal.stamina >= 16) {
       fallbackLocal.stamina -= 16;
       fallbackLocal.state = 'Parry';
       fallbackLocal.stateTick = 0;
-      fallbackLocal.durationTicks = 36;
+      fallbackLocal.durationTicks = 42;
     } else if (blockingHeld) {
       fallbackLocal.state = 'Block';
     } else if (Math.hypot(mx, mz) > 0.05) {

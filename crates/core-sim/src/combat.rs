@@ -1,18 +1,19 @@
 use crate::data::{game_data, AttackData};
 use crate::protocol::{ActionInput, ActionState, CombatEvent, FighterSnapshot, PlayerId, FIXED_DT};
 
-pub const ROLL_TOTAL_TICKS: u16 = 38;
-pub const ROLL_IFRAME_START: u16 = 3;
-pub const ROLL_IFRAME_END: u16 = 22;
+pub const ROLL_TOTAL_TICKS: u16 = 34; // ~0.57s (Dark Souls 3 medium roll)
+pub const ROLL_IFRAME_START: u16 = 0; // Frame 0 imediato como no DS3
+pub const ROLL_IFRAME_END: u16 = 13;  // 13 i-frames @ 60 Hz (seguidos de recovery punível por roll-catch)
 pub const ROLL_STAMINA_COST: f32 = 22.0;
 
-pub const HITSTUN_TICKS: u16 = 16;
+pub const HITSTUN_TICKS: u16 = 22; // Permite true-combo R1 -> R1 e roll antes do 3º golpe
 pub const GUARD_BREAK_TICKS: u16 = 45;
 pub const PARRIED_TICKS: u16 = 60;
 pub const RESPAWN_TICKS: u16 = 180; // 3.0s @ 60 Hz
-pub const INPUT_BUFFER_TICKS: u16 = 9; // 150 ms
-pub const TRACKING_WINDOW_TICKS: u16 = 4;
-pub const COMBO_CANCEL_TAIL_TICKS: u16 = 6;
+pub const INPUT_BUFFER_TICKS: u16 = 14; // ~233 ms (buffer estilo DS3)
+pub const TRACKING_WINDOW_TICKS: u16 = 8; // Tracking no início do windup; depois trava a direção
+pub const COMBO_CANCEL_TAIL_TICKS: u16 = 12; // R1 -> R1 abre no frame 24 (logo após o hit)
+pub const ROLL_CANCEL_TAIL_TICKS: u16 = 8; // Permite rolar na cauda final do recovery (estilo DS3)
 pub const KNOCKBACK_DECAY: f32 = 12.0;
 
 pub fn light_attack_data() -> AttackData {
@@ -222,7 +223,7 @@ impl Fighter {
         let heavy = heavy_attack_data();
         let parry = game_data().default_shield().parry;
 
-        // Cancel de combo AttackLight -> AttackLight2 durante o final do recovery
+        // Cancel de combo AttackLight -> AttackLight2 (DS3: abre após active + follow-through curto)
         if self.state == ActionState::AttackLight {
             let total = light.startup_ticks + light.active_ticks + light.recovery_ticks;
             let cancel_start = total.saturating_sub(COMBO_CANCEL_TAIL_TICKS);
@@ -234,6 +235,33 @@ impl Fighter {
                         self.attack_instance_id = self.attack_instance_id.wrapping_add(1);
                         self.hit_targets.clear();
                         self.enter_state(ActionState::AttackLight2);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Roll-cancel na cauda final do recovery de ataques (estilo Dark Souls 3:
+        // o golpe compromete startup+active+recovery inicial, mas libera esquiva no final)
+        let attack_total = match self.state {
+            ActionState::AttackLight => {
+                Some(light.startup_ticks + light.active_ticks + light.recovery_ticks)
+            }
+            ActionState::AttackLight2 => {
+                Some(light2.startup_ticks + light2.active_ticks + light2.recovery_ticks)
+            }
+            ActionState::AttackHeavy => {
+                Some(heavy.startup_ticks + heavy.active_ticks + heavy.recovery_ticks)
+            }
+            _ => None,
+        };
+        if let Some(total) = attack_total {
+            if self.state_tick >= total.saturating_sub(ROLL_CANCEL_TAIL_TICKS) {
+                if let Some((ActionInput::Roll, _)) = self.buffered_action {
+                    if self.stamina >= ROLL_STAMINA_COST {
+                        self.buffered_action = None;
+                        self.stamina -= ROLL_STAMINA_COST;
+                        self.enter_state(ActionState::Roll);
                         return;
                     }
                 }
@@ -660,6 +688,32 @@ mod tests {
         assert_eq!(f.state, ActionState::Roll);
         f.grounded = false;
         f.tick_fsm(true);
+        assert_eq!(f.state, ActionState::Roll);
+    }
+
+    #[test]
+    fn attack_recovery_tail_allows_roll_cancel_like_ds3() {
+        let light = light_attack_data();
+        let mut f = Fighter::new(1, None, 0.0, 0.0, 0.0, 0.0);
+        f.queue_action(ActionInput::AttackLight);
+        f.tick_fsm(false);
+        assert_eq!(f.state, ActionState::AttackLight);
+
+        // No meio do startup/active não pode cancelar em roll
+        f.queue_action(ActionInput::Roll);
+        for _ in 0..8 {
+            f.tick_fsm(false);
+        }
+        assert_eq!(f.state, ActionState::AttackLight);
+
+        // Na cauda do recovery, o buffer de Roll dispara antes do término total
+        let total = light.startup_ticks + light.active_ticks + light.recovery_ticks;
+        let cancel_at = total - ROLL_CANCEL_TAIL_TICKS;
+        while f.state == ActionState::AttackLight && f.state_tick + 1 < cancel_at {
+            f.tick_fsm(false);
+        }
+        f.queue_action(ActionInput::Roll);
+        f.tick_fsm(false);
         assert_eq!(f.state, ActionState::Roll);
     }
 

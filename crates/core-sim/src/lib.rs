@@ -129,8 +129,35 @@ impl SimulationWorld {
                     move_z * BLOCK_SPEED * FIXED_DT,
                 ),
                 ActionState::Roll => {
+                    // Curva de velocidade estilo Dark Souls 3: impulso forte na rolagem, desaceleração na queda
                     let (fx, fz) = fighter.forward_xz();
-                    (fx * ROLL_SPEED * FIXED_DT, fz * ROLL_SPEED * FIXED_DT)
+                    let speed = if fighter.state_tick < 20 {
+                        ROLL_SPEED * 1.06
+                    } else {
+                        let t = ((fighter.state_tick - 20) as f32 / 14.0).clamp(0.0, 1.0);
+                        ROLL_SPEED * (1.0 - t) * 0.55
+                    };
+                    (fx * speed * FIXED_DT, fz * speed * FIXED_DT)
+                }
+                ActionState::AttackLight | ActionState::AttackLight2 => {
+                    // Passo/lunge curto durante startup+active (como R1 do DS3) e planta os pés no recovery
+                    let (fx, fz) = fighter.forward_xz();
+                    let speed = if fighter.state_tick >= 3 && fighter.state_tick < 15 {
+                        2.8
+                    } else {
+                        0.0
+                    };
+                    (fx * speed * FIXED_DT, fz * speed * FIXED_DT)
+                }
+                ActionState::AttackHeavy => {
+                    // Avanço mais pesado durante o preparo/golpe do R2 e parada total no recovery
+                    let (fx, fz) = fighter.forward_xz();
+                    let speed = if fighter.state_tick >= 8 && fighter.state_tick < 28 {
+                        3.8
+                    } else {
+                        0.0
+                    };
+                    (fx * speed * FIXED_DT, fz * speed * FIXED_DT)
                 }
                 ActionState::Airborne => (
                     move_x * (MOVE_SPEED * 0.45) * FIXED_DT,

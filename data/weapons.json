@@ -6,8 +6,8 @@
       "name": "Espada Longa de Ferro",
       "light": {
         "startupTicks": 12,
-        "activeTicks": 8,
-        "recoveryTicks": 22,
+        "activeTicks": 4,
+        "recoveryTicks": 20,
         "staminaCost": 18,
         "damage": 22,
         "staminaGuardDamage": 24,
@@ -17,8 +17,8 @@
       },
       "light2": {
         "startupTicks": 10,
-        "activeTicks": 8,
-        "recoveryTicks": 24,
+        "activeTicks": 4,
+        "recoveryTicks": 20,
         "staminaCost": 16,
         "damage": 25,
         "staminaGuardDamage": 26,
@@ -27,9 +27,9 @@
         "knockback": 3.0
       },
       "heavy": {
-        "startupTicks": 22,
-        "activeTicks": 10,
-        "recoveryTicks": 30,
+        "startupTicks": 24,
+        "activeTicks": 5,
+        "recoveryTicks": 27,
         "staminaCost": 34,
         "damage": 44,
         "staminaGuardDamage": 52,
@@ -45,9 +45,9 @@
       "name": "Escudo Base",
       "damageReduction": 0.85,
       "parry": {
-        "startupTicks": 6,
-        "activeTicks": 10,
-        "recoveryTicks": 20,
+        "startupTicks": 9,
+        "activeTicks": 9,
+        "recoveryTicks": 24,
         "staminaCost": 16
       }
     }
